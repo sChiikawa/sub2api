@@ -281,6 +281,9 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 			failedAccountIDs[account.ID] = struct{}{}
 			continue
 		}
+		if slotResult == openAISlotAcquireRetryOwnerBusy {
+			continue
+		}
 		if slotResult != openAISlotAcquireOK {
 			return
 		}

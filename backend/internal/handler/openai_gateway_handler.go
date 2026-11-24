@@ -1221,6 +1221,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			failedAccountIDs[account.ID] = struct{}{}
 			continue
 		}
+		if slotResult == openAISlotAcquireRetryOwnerBusy {
+			continue
+		}
 		if slotResult != openAISlotAcquireOK {
 			return
 		}
@@ -1918,6 +1921,9 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 		}
 		if slotResult == openAISlotAcquireAccountBusy {
 			failedAccountIDs[account.ID] = struct{}{}
+			continue
+		}
+		if slotResult == openAISlotAcquireRetryOwnerBusy {
 			continue
 		}
 		if slotResult != openAISlotAcquireOK {
@@ -2703,6 +2709,10 @@ const (
 	// openAISlotAcquireAccountBusy：账号并发槽已满，本函数未写错误响应。仅在
 	// trackOpenAIBusyAccounts 开启时返回；调用方排除该账号后重选。
 	openAISlotAcquireAccountBusy
+	// openAISlotAcquireRetryOwnerBusy：同账号重试的原账号并发已满，已放弃这次
+	// 重试并清掉重试固定，本函数未写错误响应。调用方不得排除该账号，直接重选：
+	// 仍须固定在原账号的请求会被选回原账号排队，其余请求走满槽换号。
+	openAISlotAcquireRetryOwnerBusy
 	// openAISlotAcquireProfitVetoed：槽位获取成功后利润终检否决。槽位已释放、
 	// 未写任何响应；调用方应经 recordOpenAIProfitVeto 把该账号加入本请求排除集
 	// 后重新选号，全池耗尽由下一轮选号返回标准 no available accounts。
@@ -3041,9 +3051,15 @@ func (h *OpenAIGatewayHandler) acquireOpenAIAccountSlot(
 		}
 		return wrapReleaseOnDone(ctx, fastReleaseFunc), openAISlotAcquireOK
 	}
+	busy := openAIBusyAccountsFrom(c)
+	if busy != nil && service.OpenAISameAccountRetryOwner(c.Request.Context()) == account.ID {
+		reqLog.Info("openai.same_account_retry_owner_busy", zap.Int64("account_id", account.ID))
+		c.Request = c.Request.WithContext(service.WithOpenAISameAccountRetry(c.Request.Context(), 0, nil))
+		return nil, openAISlotAcquireRetryOwnerBusy
+	}
 	// 账号并发已满：换下一个账号，不在满槽账号上排队。换号次数用完或全池都满时
 	// 直接返回并发已满。只有归属固定账号的请求和未开启换号的入口才排队。
-	if busy := openAIBusyAccountsFrom(c); busy != nil && !selection.WaitPlan.Pinned {
+	if busy != nil && !selection.WaitPlan.Pinned {
 		if busy.skip(account.ID) {
 			return nil, openAISlotAcquireAccountBusy
 		}
