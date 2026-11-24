@@ -178,6 +178,55 @@ func excelBPS429CooldownModel(upstreamModel string, headers http.Header, body []
 	return strings.TrimSpace(upstreamModel)
 }
 
+// excelBPSQuotaResetAt returns when the exhausted 5h/7d window resets. It is nil
+// for a BPS throttle and for an exhausted quota that names no reset time.
+func excelBPSQuotaResetAt(headers http.Header, body []byte, now time.Time) *time.Time {
+	if resetAt := calculateOpenAI429ResetTime(headers); resetAt != nil {
+		return resetAt
+	}
+	for _, failure := range [...]gjson.Result{gjson.GetBytes(body, "error"), gjson.GetBytes(body, "response.error"), gjson.ParseBytes(body)} {
+		if failure.Get("type").String() != "usage_limit_reached" && failure.Get("code").String() != "usage_limit_reached" {
+			continue
+		}
+		if resetsAt := failure.Get("resets_at").Int(); resetsAt > 0 {
+			if resetAt := time.Unix(resetsAt, 0); resetAt.After(now) {
+				return &resetAt
+			}
+		}
+		if seconds := failure.Get("resets_in_seconds").Int(); seconds > 0 {
+			resetAt := now.Add(time.Duration(seconds) * time.Second)
+			return &resetAt
+		}
+	}
+	return nil
+}
+
+// markExcelBPSQuotaExhausted rate limits the account until its exhausted 5h/7d
+// window resets, like a native Codex 429. BPS and Codex share that quota, so
+// neither route can serve the account before then. A BPS throttle only keeps
+// the BPS cooldown. Managed connections already take the native 429 path.
+func (s *OpenAIGatewayService) markExcelBPSQuotaExhausted(ctx context.Context, account *Account, headers http.Header, body []byte) {
+	if s == nil || s.rateLimitService == nil || s.rateLimitService.accountRepo == nil || account == nil ||
+		account.AuthConnectionID != "" || isQualityObservation(ctx) {
+		return
+	}
+	resetAt := excelBPSQuotaResetAt(headers, body, time.Now())
+	if resetAt == nil {
+		return
+	}
+	stateCtx, cancel := openAIAccountStateContext(ctx)
+	defer cancel()
+	rateLimits := s.rateLimitService
+	rateLimits.persistOpenAICodexSnapshot(stateCtx, account, headers)
+	notifyOpenAIAutoReset(account.ID)
+	rateLimits.notifyAccountSchedulingBlocked(account, *resetAt, "429")
+	if err := rateLimits.accountRepo.SetRateLimited(stateCtx, account.ID, *resetAt); err != nil {
+		logger.LegacyPrintf("service.openai_excel_bps", "quota exhausted; rate limit write failed: account_id=%d err=%v", account.ID, err)
+		return
+	}
+	logger.LegacyPrintf("service.openai_excel_bps", "quota exhausted; account rate limited: account_id=%d reset_at=%s", account.ID, resetAt.Format(time.RFC3339))
+}
+
 // coolDownExcelBPS skips the account for BPS requests until the upstream
 // Retry-After, or the configured 429 fallback when none is given. A shorter
 // cooldown never replaces a longer one.

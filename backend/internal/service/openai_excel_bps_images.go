@@ -321,6 +321,7 @@ func (s *OpenAIGatewayService) forwardExcelBPSImages(ctx context.Context, c *gin
 			appendOpsUpstreamError(c, event)
 			if !isQualityObservation(ctx) {
 				s.coolDownExcelBPSScoped(ctx, account, excelBPS429CooldownModel(upstreamModel, resp.Header, raw), resp.Header.Get("Retry-After"), resp.Header)
+				s.markExcelBPSQuotaExhausted(ctx, account, resp.Header, raw)
 			}
 			// The next account may use Codex, so the endpoint is recorded only
 			// for final BPS outcomes; the image path never clears it.

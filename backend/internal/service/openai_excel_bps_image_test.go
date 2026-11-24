@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service/basispoints"
 	"github.com/gin-gonic/gin"
@@ -104,7 +105,7 @@ func TestExcelBPSImageCapabilityRedactedFromUpstreamError(t *testing.T) {
 	require.Contains(t, out, "/api/bps-images/[redacted]")
 }
 
-func TestExcelBPS429ImageAndCompactFailOverWithoutCodexState(t *testing.T) {
+func TestExcelBPS429ImageAndCompactFailOverAndRateLimitExhaustedQuota(t *testing.T) {
 	t.Setenv("DATA_DIR", t.TempDir())
 	var pngBytes bytes.Buffer
 	require.NoError(t, png.Encode(&pngBytes, image.NewRGBA(image.Rect(0, 0, 2, 3))))
@@ -132,8 +133,8 @@ func TestExcelBPS429ImageAndCompactFailOverWithoutCodexState(t *testing.T) {
 				require.Len(t, upstream.requests, 1)
 				require.NotContains(t, string(upstream.lastBody), "data:image")
 				require.NotContains(t, rec.Body.String(), "PRIVATE_UPSTREAM")
-				requireNoExcelBPSQuotaWrite(t, repo)
-				require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+				requireExcelBPSQuotaRateLimited(t, repo, account.ID, true, 7*24*time.Hour)
+				require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
 				require.True(t, svc.isExcelBPSCoolingDown(account, "gpt-6-astra"))
 				require.True(t, account.IsSchedulable())
 			})

@@ -80,6 +80,23 @@ func requireNoExcelBPSQuotaWrite(t *testing.T, repo *excelBPSQuotaRepo) {
 	}
 }
 
+// requireExcelBPSQuotaRateLimited expects the shared quota snapshot (when the
+// 429 carried Codex headers) followed by a rate limit until the window resets.
+func requireExcelBPSQuotaRateLimited(t *testing.T, repo *excelBPSQuotaRepo, accountID int64, wantSnapshot bool, resetIn time.Duration) {
+	t.Helper()
+	if wantSnapshot {
+		snapshot := nextExcelBPSQuotaWrite(t, repo)
+		require.Equal(t, accountID, snapshot.accountID)
+		require.True(t, snapshot.resetAt.IsZero())
+		require.Equal(t, 100.0, snapshot.updates["codex_7d_used_percent"])
+	}
+	limited := nextExcelBPSQuotaWrite(t, repo)
+	require.Equal(t, accountID, limited.accountID)
+	require.WithinDuration(t, time.Now().Add(resetIn), limited.resetAt, 5*time.Second)
+	require.NoError(t, limited.ctxErr, "a gone client must not drop the rate limit")
+	requireNoExcelBPSQuotaWrite(t, repo)
+}
+
 func excelBPSQuotaHeaders(used5h, used7d string) http.Header {
 	headers := http.Header{}
 	headers.Set("x-codex-primary-used-percent", used7d)
@@ -201,7 +218,7 @@ func excelBPSModelCooldownRemaining(t *testing.T, svc *OpenAIGatewayService, acc
 	return time.Until(until)
 }
 
-func TestExcelBPS429FailsOverWithoutChangingCodexState(t *testing.T) {
+func TestExcelBPS429FailsOverAndOnlyExhaustedQuotaRateLimits(t *testing.T) {
 	retryAt := time.Now().Add(time.Minute).UTC().Format(http.TimeFormat)
 	for _, tc := range []struct {
 		name           string
@@ -211,11 +228,12 @@ func TestExcelBPS429FailsOverWithoutChangingCodexState(t *testing.T) {
 		wantRetryAfter string
 		wantCooldown   time.Duration
 		quotaExhausted bool
+		quotaResetIn   time.Duration
 	}{
-		{name: "quota headers", headers: excelBPSQuotaHeaders("100", "100"), wantCooldown: 11 * time.Second, quotaExhausted: true},
+		{name: "quota headers", headers: excelBPSQuotaHeaders("100", "100"), wantCooldown: 11 * time.Second, quotaExhausted: true, quotaResetIn: 7 * 24 * time.Hour},
 		{name: "unexhausted headers", headers: excelBPSQuotaHeaders("30", "20"), wantCooldown: 11 * time.Second},
-		{name: "body reset timestamp", raw: fmt.Sprintf(`{"error":{"type":"usage_limit_reached","resets_at":%d}}`, time.Now().Add(2*time.Hour).Unix()), wantCooldown: 11 * time.Second, quotaExhausted: true},
-		{name: "body reset duration", raw: `{"error":{"type":"usage_limit_reached","resets_in_seconds":7200}}`, wantCooldown: 11 * time.Second, quotaExhausted: true},
+		{name: "body reset timestamp", raw: fmt.Sprintf(`{"error":{"type":"usage_limit_reached","resets_at":%d}}`, time.Now().Add(2*time.Hour).Unix()), wantCooldown: 11 * time.Second, quotaExhausted: true, quotaResetIn: 2 * time.Hour},
+		{name: "body reset duration", raw: `{"error":{"type":"usage_limit_reached","resets_in_seconds":7200}}`, wantCooldown: 11 * time.Second, quotaExhausted: true, quotaResetIn: 2 * time.Hour},
 		{name: "insufficient quota", raw: `{"error":{"type":"insufficient_quota","code":"insufficient_quota"}}`, wantCooldown: 11 * time.Second, quotaExhausted: true},
 		{name: "generic rate limit", wantCooldown: 11 * time.Second},
 		{name: "malformed body", raw: "not json", wantCooldown: 11 * time.Second},
@@ -223,7 +241,7 @@ func TestExcelBPS429FailsOverWithoutChangingCodexState(t *testing.T) {
 		{name: "retry after date", headers: http.Header{"Retry-After": {retryAt}}, wantRetryAfter: retryAt, wantCooldown: time.Minute},
 		{name: "retry after beyond cap", headers: http.Header{"Retry-After": {"86400"}}, wantRetryAfter: "86400", wantCooldown: 2 * time.Hour},
 		{name: "invalid retry after", headers: http.Header{"Retry-After": {"soon"}}, wantCooldown: 11 * time.Second},
-		{name: "client cancellation", headers: excelBPSQuotaHeaders("100", "100"), cancelOnRead: true, wantCooldown: 11 * time.Second, quotaExhausted: true},
+		{name: "client cancellation", headers: excelBPSQuotaHeaders("100", "100"), cancelOnRead: true, wantCooldown: 11 * time.Second, quotaExhausted: true, quotaResetIn: 7 * 24 * time.Hour},
 	} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/stream=%t", tc.name, stream), func(t *testing.T) {
@@ -292,8 +310,15 @@ func TestExcelBPS429FailsOverWithoutChangingCodexState(t *testing.T) {
 					require.False(t, accountWide, "a model throttle leaves the account's other BPS models schedulable")
 				}
 				require.True(t, svc.isOpenAIAccountRequestRuntimeBlocked(account, "gpt-6-astra", false))
-				requireNoExcelBPSQuotaWrite(t, repo)
-				require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+				// An exhausted 5h/7d window is shared with Codex, so the account is
+				// rate limited until it resets; any other BPS 429 leaves Codex state alone.
+				if tc.quotaResetIn > 0 {
+					requireExcelBPSQuotaRateLimited(t, repo, account.ID, tc.headers != nil, tc.quotaResetIn)
+					require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
+				} else {
+					requireNoExcelBPSQuotaWrite(t, repo)
+					require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+				}
 				require.True(t, account.IsSchedulable())
 				require.True(t, account.IsExcelBPSEnabled())
 				require.Nil(t, account.RateLimitResetAt)
@@ -493,8 +518,8 @@ func TestExcelBPS429AfterOutputCoolsWithoutReplay(t *testing.T) {
 				require.True(t, rejected.closed.Load())
 				require.NotContains(t, rec.Body.String(), "PRIVATE_UPSTREAM")
 				require.InDelta(t, 45, excelBPSCooldownRemaining(t, svc, account.ID).Seconds(), 2)
-				requireNoExcelBPSQuotaWrite(t, repo)
-				require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+				requireExcelBPSQuotaRateLimited(t, repo, account.ID, true, 7*24*time.Hour)
+				require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
 			})
 		}
 	}

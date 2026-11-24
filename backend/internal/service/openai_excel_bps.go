@@ -291,6 +291,7 @@ func (s *OpenAIGatewayService) forwardChatCompletionsViaExcelBPS(
 			// Key on the scheduler's model; the upstream name may be normalized.
 			raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
 			s.coolDownExcelBPSScoped(ctx, account, excelBPS429CooldownModel(account.GetMappedModel(originalModel), resp.Header, raw), resp.Header.Get("Retry-After"))
+			s.markExcelBPSQuotaExhausted(ctx, account, resp.Header, raw)
 		}
 		return nil, newExcelBPSRateLimitedFailoverError(resp.Header.Get("Retry-After"))
 	}
@@ -810,6 +811,7 @@ func (s *OpenAIGatewayService) forwardExcelBPS(ctx context.Context, c *gin.Conte
 			Message: upstreamMessage, Detail: upstreamDetail, UpstreamResponseBody: upstreamDetail,
 		})
 		if resp.StatusCode == http.StatusTooManyRequests {
+			s.markExcelBPSQuotaExhausted(ctx, account, resp.Header, raw)
 			return failoverRateLimited(excelBPS429CooldownModel(model, resp.Header, raw), resp.Header.Get("Retry-After"), resp.Header)
 		}
 		if resp.StatusCode == http.StatusUnauthorized {
@@ -896,6 +898,7 @@ func (s *OpenAIGatewayService) forwardExcelBPS(ctx context.Context, c *gin.Conte
 				if repairResp.StatusCode == http.StatusTooManyRequests {
 					// Output was already accepted: cool the route, never replay the request.
 					s.coolDownExcelBPSScoped(repairCtx, account, excelBPS429CooldownModel(model, repairResp.Header, raw), repairResp.Header.Get("Retry-After"), repairResp.Header)
+					s.markExcelBPSQuotaExhausted(repairCtx, account, repairResp.Header, raw)
 				}
 				s.handleExcelBPSUnauthorized(repairCtx, account, repairResp.StatusCode, repairResp.Header, raw, token)
 				if isExcelBPSModelPermissionError(repairResp.StatusCode, gjson.GetBytes(raw, "error.code").String()) && !isQualityObservation(repairCtx) {
@@ -940,6 +943,7 @@ func (s *OpenAIGatewayService) forwardExcelBPS(ctx context.Context, c *gin.Conte
 				_ = repaired.Body.Close()
 				if repaired.StatusCode == http.StatusTooManyRequests {
 					s.coolDownExcelBPSScoped(repairCtx, account, excelBPS429CooldownModel(model, repaired.Header, raw), repaired.Header.Get("Retry-After"), repaired.Header)
+					s.markExcelBPSQuotaExhausted(repairCtx, account, repaired.Header, raw)
 				}
 				s.handleExcelBPSUnauthorized(repairCtx, account, repaired.StatusCode, repaired.Header, raw, token)
 				if isExcelBPSModelPermissionError(repaired.StatusCode, gjson.GetBytes(raw, "error.code").String()) && !isQualityObservation(repairCtx) {
@@ -1088,6 +1092,7 @@ func (s *OpenAIGatewayService) forwardExcelBPS(ctx context.Context, c *gin.Conte
 						upstreamFailureCooldownModel = excelBPS429CooldownModel(model, resp.Header, payload)
 						if !isQualityObservation(ctx) {
 							s.coolDownExcelBPSScoped(ctx, account, upstreamFailureCooldownModel, resp.Header.Get("Retry-After"), resp.Header)
+							s.markExcelBPSQuotaExhausted(ctx, account, resp.Header, payload)
 						}
 					}
 				}

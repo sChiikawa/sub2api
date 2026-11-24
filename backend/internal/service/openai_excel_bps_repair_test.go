@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service/basispoints"
 	"github.com/gin-gonic/gin"
@@ -200,7 +201,7 @@ func TestExcelBPSToolCorrectionStopsOnHTTPRejection(t *testing.T) {
 	}
 }
 
-func TestExcelBPS429CorrectionDoesNotChangeCodexState(t *testing.T) {
+func TestExcelBPS429CorrectionRateLimitsExhaustedQuota(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprint(stream), func(t *testing.T) {
 			first := &excelBPSRepairBody{Reader: strings.NewReader(excelBPSRepairWire(t, "rate_limit", "Run", "text(42);"))}
@@ -231,8 +232,8 @@ func TestExcelBPS429CorrectionDoesNotChangeCodexState(t *testing.T) {
 			require.Equal(t, 10, result.Usage.InputTokens)
 			require.NotContains(t, rec.Body.String(), "PRIVATE_UPSTREAM")
 			require.NotContains(t, rec.Body.String(), "response.output_item.added")
-			requireNoExcelBPSQuotaWrite(t, repo)
-			require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+			requireExcelBPSQuotaRateLimited(t, repo, account.ID, true, 7*24*time.Hour)
+			require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
 			require.True(t, account.IsSchedulable())
 		})
 	}
