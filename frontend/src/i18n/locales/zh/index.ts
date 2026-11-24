@@ -1,3 +1,4 @@
+import imageUsage from './imageUsage'
 import coupon from './coupon'
 import qqbot from './qqbot'
 import matureProviders from './matureProviders'
@@ -8,11 +9,12 @@ import lottery from './lottery'
 import accountTestTiming from './accountTestTiming'
 import openaiAuth from './openaiAuth'
 import upstreamEntities from './upstreamEntities'
+import channelConfig from './channelConfig'
 import profitOps from './profitOps'
 import upstreamOps from './upstreamOps'
 import channelOps from './channelOps'
 import ipAudit from './ipAudit'
-import traffic from './traffic'
+import usageApi from './usageApi'
 import connections from './connections'
 import securityRecords from './securityRecords'
 import siwc from './siwc'
@@ -43,6 +45,7 @@ import latencyObservability from './latencyObservability'
 import autoConfig from './autoConfig'
 
 export default {
+  imageUsage,
   coupon,
   ...qqbot,
   matureProviders,
@@ -53,7 +56,7 @@ export default {
   accountTestTiming,
   openaiAuth,
   upstreamEntities,
-  traffic,
+  usageApi,
   ipAudit,
   connections,
   securityRecords,
@@ -63,6 +66,7 @@ export default {
   qualityOps,
   channelOps,
   upstreamOps,
+  channelConfig,
   profitOps,
   controlledExperiments,
   accountOps,

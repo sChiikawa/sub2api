@@ -60,10 +60,13 @@ type openAIAgentRecoveryRequest struct {
 	nativeAccountID      int64
 	replayControlsDigest [32]byte
 	apiControlsDigest    [32]byte
+	controlFingerprints  openAI409ControlFingerprints
+	apiFingerprints      openAI409ControlFingerprints
 	apiInputDigest       [32]byte
 	apiReplayPrepared    bool
 	oauthInputDigest     [32]byte
 	oauthControlsDigest  [32]byte
+	oauthFingerprints    openAI409ControlFingerprints
 	oauthReplayPrepared  bool
 	omittedSource        *openAIAgentRecoveryRequest
 	shadowModel          string // original requested model, independent of account/channel projection
@@ -331,7 +334,7 @@ func openAIAgentCompletedResponse(body []byte, nested bool) bool {
 	if !utf8.Valid(body) || !openAIEncryptedJSONUnambiguous(body) {
 		return false
 	}
-	response := gjson.ParseBytes(body)
+	response := gjson.Parse(openAIWSPayloadStringView(body))
 	if nested {
 		response = response.Get("response")
 	}
@@ -491,6 +494,7 @@ func (s *OpenAIGatewayService) prepareOpenAIAgentRecoveryAttempt(ctx context.Con
 		return noop, openAIAgentRecoveryRefusal(ctx, "body_unreadable")
 	}
 	expectedInput, expectedControls := request.inputDigest, request.replayControlsDigest
+	expectedFingerprints, fingerprintSource := request.controlFingerprints, "original_replay"
 	if request.nativeReplayPrepared && !request.omittedHistory {
 		if request.nativeAccountID != account.ID {
 			return noop, openAIAgentRecoveryRefusal(ctx, "route_identity")
@@ -499,12 +503,14 @@ func (s *OpenAIGatewayService) prepareOpenAIAgentRecoveryAttempt(ctx context.Con
 	}
 	if request.omittedHistory && account.IsOpenAIApiKey() && request.apiReplayPrepared {
 		expectedInput, expectedControls = request.apiInputDigest, request.apiControlsDigest
+		expectedFingerprints, fingerprintSource = request.apiFingerprints, "api_key_replay"
 	}
 	if request.omittedHistory && account.UsesOpenAICodexProtocol() {
 		if !request.oauthReplayPrepared {
 			return noop, openAIAgentRecoveryError("wire_changed")
 		}
 		expectedInput, expectedControls = request.oauthInputDigest, request.oauthControlsDigest
+		expectedFingerprints, fingerprintSource = request.oauthFingerprints, "oauth_replay"
 	}
 	if request.preservesHistory() && openAIAgentRecoveryInputDigest(body) != expectedInput {
 		if request.omittedHistory {
@@ -512,9 +518,14 @@ func (s *OpenAIGatewayService) prepareOpenAIAgentRecoveryAttempt(ctx context.Con
 		}
 		return noop, openAIAgentRecoveryRefusal(ctx, "input_integrity")
 	}
-	if request.omittedHistory && (gjson.GetBytes(body, "previous_response_id").Exists() || gjson.GetBytes(body, "conversation").Exists() ||
-		openAI409ControlsDigest(body) != expectedControls) {
-		return noop, openAIRecoveryWireRefusal(ctx, "controls_integrity")
+	if request.omittedHistory {
+		previousResponsePresent := gjson.GetBytes(body, "previous_response_id").Exists()
+		conversationPresent := gjson.GetBytes(body, "conversation").Exists()
+		controlsDigestChanged := openAI409ControlsDigest(body) != expectedControls
+		if previousResponsePresent || conversationPresent || controlsDigestChanged {
+			report := openAI409ControlDiagnostic(body, expectedFingerprints, fingerprintSource, controlsDigestChanged, previousResponsePresent, conversationPresent)
+			return noop, openAIRecoveryControlsWireRefusal(ctx, report)
+		}
 	}
 	if request.previousResponseID != "" && gjson.GetBytes(body, "previous_response_id").String() != request.previousResponseID {
 		return noop, openAIAgentRecoveryError("owner_unavailable")
@@ -713,8 +724,19 @@ func OpenAIAgentToolResultContinuation(ctx context.Context) bool {
 	return r != nil && (r.owner != nil || r.preservesHistory()) && r.toolResult
 }
 
-// Opt-out permits one intact attempt, not automatic cross-account retries or
-// input-rewriting retries. Strict mode retains its existing tool-result rule.
+// A quota rejection precedes execution. An opted-in full-history request can
+// retain its input and use the ordinary account failover budget in that case.
+// Account-owned response pointers and ambiguous failures retain their guards.
+func openAIAgentQuotaFailoverAllowed(ctx context.Context, status int, body []byte) bool {
+	request := openAIAgentRecoveryFromContext(ctx)
+	if request == nil || !request.disableOwnerBinding || request.previousResponseID != "" ||
+		openAI409HasProviderState(request.replaySource) || request.nativeCompaction ||
+		request.omittedHistory || request.omitted400History || status != http.StatusTooManyRequests {
+		return false
+	}
+	return isOpenAIQuotaExhaustedResponse(body)
+}
+
 func OpenAIAgentRecoveryNoReplay(ctx context.Context) bool {
 	return OpenAIAgentToolResultContinuation(ctx) || openAIAgentRecoveryPreservesHistory(ctx)
 }
