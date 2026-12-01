@@ -203,8 +203,9 @@ func excelBPSQuotaResetAt(headers http.Header, body []byte, now time.Time) *time
 
 // markExcelBPSQuotaExhausted rate limits the account until its exhausted 5h/7d
 // window resets, like a native Codex 429. BPS and Codex share that quota, so
-// neither route can serve the account before then. A BPS throttle only keeps
-// the BPS cooldown. Managed connections already take the native 429 path.
+// neither route can serve the account before then. A 429 that names no reset
+// asks the quota endpoint instead; a BPS throttle only keeps the BPS cooldown.
+// Managed connections already take the native 429 path.
 func (s *OpenAIGatewayService) markExcelBPSQuotaExhausted(ctx context.Context, account *Account, headers http.Header, body []byte) {
 	if s == nil || s.rateLimitService == nil || s.rateLimitService.accountRepo == nil || account == nil ||
 		account.AuthConnectionID != "" || isQualityObservation(ctx) {
@@ -212,6 +213,7 @@ func (s *OpenAIGatewayService) markExcelBPSQuotaExhausted(ctx context.Context, a
 	}
 	resetAt := excelBPSQuotaResetAt(headers, body, time.Now())
 	if resetAt == nil {
+		requestOpenAIUsageRefresh(account.ID)
 		return
 	}
 	stateCtx, cancel := openAIAccountStateContext(ctx)

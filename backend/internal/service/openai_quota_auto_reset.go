@@ -234,7 +234,7 @@ func (s *OpenAIQuotaAutoResetService) scanEnabledAccounts(ctx context.Context) {
 		}
 		for i := range accounts {
 			account := &accounts[i]
-			if account.Schedulable && ResolveOpenAIAutoResetCreditConfig(account).Enabled {
+			if (account.Schedulable && ResolveOpenAIAutoResetCreditConfig(account).Enabled) || openAIUsageRefreshDue(account, time.Now()) {
 				s.Notify(account.ID)
 			}
 		}
@@ -281,6 +281,7 @@ func (s *OpenAIQuotaAutoResetService) evaluateAccount(ctx context.Context, accou
 	if err != nil || account == nil {
 		return err
 	}
+	s.refreshOpenAIUsage(ctx, account)
 	if account.IsShadow() {
 		if account.ParentAccountID != nil {
 			s.Notify(*account.ParentAccountID)
