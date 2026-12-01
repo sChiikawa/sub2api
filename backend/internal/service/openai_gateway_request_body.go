@@ -70,11 +70,11 @@ func buildOpenAIResponsesURLForPlatform(platform string, base string) string {
 	return buildOpenAIResponsesURL(base)
 }
 
-func shouldPreserveOpenAIResponsesNoneReasoningEffort(account *Account) bool {
+func shouldPreserveOpenAIResponsesNoneReasoningEffort(account *Account, model string) bool {
 	if account == nil {
 		return false
 	}
-	if account.Platform == PlatformMistral {
+	if account.Platform == PlatformMistral || (account.Platform == PlatformQwen && qwenEffortModel(account.GetMappedModel(model))) {
 		return true
 	}
 	if account.IsOpenAIPassthroughEnabled() {
@@ -94,7 +94,7 @@ func shouldPreserveOpenAIResponsesNoneReasoningEffort(account *Account) bool {
 // non-reasoning model. Treat that catalog-only "none" value as omission for
 // compatible upstreams, while preserving official OpenAI request semantics.
 func filterOpenAIResponsesNoneReasoningEffortForAccount(account *Account, body []byte) ([]byte, error) {
-	if len(body) == 0 || shouldPreserveOpenAIResponsesNoneReasoningEffort(account) {
+	if len(body) == 0 || shouldPreserveOpenAIResponsesNoneReasoningEffort(account, gjson.GetBytes(body, "model").Str) {
 		return body, nil
 	}
 
@@ -121,7 +121,8 @@ func filterOpenAIResponsesNoneReasoningEffortForAccount(account *Account, body [
 }
 
 func deleteOpenAIResponsesNoneReasoningEffortFromObject(account *Account, body map[string]any) {
-	if body == nil || shouldPreserveOpenAIResponsesNoneReasoningEffort(account) {
+	model, _ := body["model"].(string)
+	if body == nil || shouldPreserveOpenAIResponsesNoneReasoningEffort(account, model) {
 		return
 	}
 	if effort, ok := body["reasoning_effort"].(string); ok && strings.EqualFold(strings.TrimSpace(effort), "none") {
@@ -178,7 +179,7 @@ func normalizeDeepSeekResponsesRequestBody(account *Account, body []byte) []byte
 	}
 
 	changed := false
-	if liftedInput, lifted := apicompat.LiftResponsesToolOutputMedia(input); lifted {
+	if liftedInput, lifted := apicompat.LiftResponsesToolOutputMediaForTarget(input, supportsDeepSeekFileIDs(account)); lifted {
 		requestBody["input"] = liftedInput
 		input = liftedInput
 		changed = true
@@ -1518,8 +1519,16 @@ func normalizeOpenAIResponsesWebSocketCompatibilityBody(body []byte, account *Ac
 }
 
 func normalizeOpenAIResponsesWebSocketCompatibilityBodyWithConfig(cfg *config.Config, body []byte, account *Account, responsesLite bool) ([]byte, bool, error) {
+	original := body
+	if gjson.GetBytes(body, "type").Str == "session.update" {
+		filtered := filterDeepSeekFrameEnvelope(body, account, "session")
+		return filtered, !bytes.Equal(body, filtered), nil
+	}
+	body = filterDeepSeekEnvelope(body, account, "response", false)
+	body = filterDeepSeekRequestObject(body, account, false)
 	protected := cfg != nil && !openAILegacyCompatibilityEnabled(cfg) && cfg.Gateway.DisableEncryptedAgentOwnerBinding && len(openAIAgentRecoveryItemDigests(body)) > 0
-	return normalizeOpenAIResponsesCompatibilityBodyWithOptions(body, account, openAIResponsesCompatibilityOptions{Config: cfg, ResponsesLite: responsesLite, PreserveInput: protected})
+	next, changed, err := normalizeOpenAIResponsesCompatibilityBodyWithOptions(body, account, openAIResponsesCompatibilityOptions{Config: cfg, ResponsesLite: responsesLite, PreserveInput: protected})
+	return next, changed || !bytes.Equal(original, body), err
 }
 
 type openAIResponsesCompatibilityOptions struct {
@@ -2721,7 +2730,7 @@ func supportsOpenAIReasoningEffortMax(model string) bool {
 		return true
 	case strings.HasPrefix(normalized, "kimi-"), strings.HasPrefix(normalized, "moonshot-"):
 		return true
-	case normalized == "k3" || strings.HasPrefix(normalized, "k3-"):
+	case normalized == "k3" || strings.HasPrefix(normalized, "k3-") || isKimiK31Model(normalized):
 		return true
 	default:
 		return false

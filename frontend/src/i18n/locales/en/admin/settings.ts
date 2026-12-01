@@ -17,6 +17,12 @@ export default {
         payment: 'Payment',
       },
       features: {
+        apiKeyMultiGroup: {
+          title: 'API key multi-group routing',
+          description: 'Enabled by default. When disabled, keys select and route through their primary group only. Existing additional bindings are preserved and resume when enabled again. Historical usage stays unchanged.',
+          enabled: 'Allow API keys to use multiple groups',
+        },
+
         smartOpsSidebar: {
           title: 'Smart operations sidebar',
           description: 'Choose which smart operations entries appear in the sidebar. Saving applies to all administrators. Hiding a menu does not stop background jobs, change feature settings, or block direct page access.',
@@ -1139,8 +1145,16 @@ export default {
         enabledHint: 'When enabled, the system sends reminders 7, 3, and 1 day before expiry.'
       },
       smtp: {
-        title: 'SMTP Settings',
-        description: 'Configure email sending for verification codes',
+        title: 'Email Delivery Settings',
+        description: 'Configure the service used to send account and notification emails',
+        provider: 'Email Provider',
+        smtpHint: 'Use your existing SMTP server. SMTP remains the default provider.',
+        resendHint: 'Send mail with Resend. Create an API key and verify the sender domain in Resend.',
+        resendAPIKey: 'Resend API Key',
+        resendKeyPlaceholder: 're_…',
+        resendKeyConfiguredPlaceholder: '********',
+        resendKeyHint: 'The key is encrypted on the server. It is never returned by the API.',
+        resendKeyConfiguredHint: 'API key configured. Leave empty to keep the current key.',
         testConnection: 'Test Connection',
         testing: 'Testing...',
         host: 'SMTP Host',

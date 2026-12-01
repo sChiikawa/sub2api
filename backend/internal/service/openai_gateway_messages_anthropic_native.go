@@ -45,8 +45,7 @@ func (s *OpenAIGatewayService) forwardAnthropicViaNativeAnthropicEndpoint(
 
 	originalModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
 	if originalModel == "" {
-		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "model is required")
-		return nil, fmt.Errorf("missing model in request")
+		return nil, rejectGatewayRequest(c, writeAnthropicError, "model is required", fmt.Errorf("missing model in request"))
 	}
 	clientStream := gjson.GetBytes(body, "stream").Bool()
 
@@ -63,20 +62,10 @@ func (s *OpenAIGatewayService) forwardAnthropicViaNativeAnthropicEndpoint(
 		body = normalized
 	}
 
-	// 记录客户端请求的推理强度：优先 Claude 协议的 output_config.effort；
-	// 缺失且 thinking 已启用时，按国产 passback-required 模型兜底为 high
-	// （对齐 Anthropic 网关 gateway_handler 的记录语义，避免该路径长期落 NULL）。
-	requestedReasoningEffort := NormalizeClaudeOutputEffort(gjson.GetBytes(body, "output_config.effort").String())
-	reasoningEffort := ApplyThinkingEnabledFallback(
-		requestedReasoningEffort,
-		body,
-		billingModel,
-	)
-
 	// 与 Anthropic 平台 passthrough 相同的 pre-filter：剥离空文本块与上游
-	// 无法接受的 web-search 历史块（GLM/Kimi/DeepSeek 对 server_tool_use 400）。
+	// 无法接受的 web-search 历史块。
 	body = StripEmptyTextBlocks(body)
-	body = FilterWebSearchHistoryBlocks(body, upstreamModel)
+	body = FilterWebSearchHistoryBlocks(body, upstreamModel, account)
 
 	// thinking 模式下 DeepSeek 要求工具续接历史回传 thinking 块；缺失时上游
 	// 自动恢复失败会返回 400。仅对 DeepSeek 官方账号、thinking 启用时生效。
@@ -108,6 +97,7 @@ func (s *OpenAIGatewayService) forwardAnthropicViaNativeAnthropicEndpoint(
 		return nil, err
 	}
 
+	reasoningEffort := nativeMessagesUsageEffort(account, forwardedBody, upstreamModel)
 	if err := s.checkAPIKeyLongContextBeforeSend(ctx, c, forwardedBody, upstreamModel); err != nil {
 		return nil, err
 	}
@@ -172,6 +162,13 @@ func (s *OpenAIGatewayService) buildNativeAnthropicUpstreamRequest(
 	targetURL string,
 	sessionBodies ...[]byte,
 ) (*http.Request, []byte, error) {
+	if len(sessionBodies) > 0 {
+		var err error
+		body, err = qwenBridgedMessagesEffort(account, body, sessionBodies[0])
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	// 能力维度 body sanitize：与 Anthropic 平台 passthrough 相同，按 beta
 	// header 决定是否保留 body 中的 beta 能力字段，避免客户端"body 带字段但
 	// header 忘带 token"的 bug 让第三方上游 400。
@@ -230,12 +227,12 @@ func (s *OpenAIGatewayService) buildNativeAnthropicUpstreamRequest(
 	applyOpenCodeUpstreamUserAgent(account, targetURL, req.Header)
 
 	// 账号级请求头覆写（最终生效，覆盖上面所有来源的同名头）
-	account.ApplyHeaderOverrides(req.Header)
+	account.ApplyHeaderOverridesWithContext(req.Context(), req.Header)
 	filterSonnet55ToolsetBetaHeader(req.Header, body, gjson.GetBytes(body, "model").String())
 	payloads := append([][]byte{body}, sessionBodies...)
 	applyOpenCodeSessionHeader(c, account, targetURL, req.Header, payloads...)
 
-	return req, body, nil
+	return withDeepseekWireFiles(req, account, APIProtocolAnthropic, body), body, nil
 }
 
 // handleNativeAnthropicBufferedResponse 处理非流式原生 Anthropic 响应：
@@ -365,6 +362,7 @@ func (s *OpenAIGatewayService) relayAnthropicStream(ctx context.Context, resp *h
 	var pendingLines []string
 	var terminalFrames strings.Builder
 	status := &anthropicCompatStream{body: resp.Body, pump: &anthropicNativeLinePump{}}
+	toolMarkupGuard := newAnthropicTextToolMarkupGuard(c)
 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Split(anthropicSSELineSplit())
@@ -485,11 +483,18 @@ func (s *OpenAIGatewayService) relayAnthropicStream(ctx context.Context, resp *h
 				return result(), writeNativeAnthropicSemanticFailure(c, []byte(status.upstreamErrPayload), originalModel)
 			}
 			payload, _ := json.Marshal(map[string]any{"type": "error", "error": map[string]string{"type": failure.errType, "message": failure.message}})
+			if errors.Is(failure.err, errAnthropicToolCallMarkupAsText) {
+				MarkOpsStreamFailure(c, failure.errType, failure.errType, failure.message, http.StatusBadGateway)
+			}
 			MarkOpsStreamError(c, failure.errType, failure.message, http.StatusBadGateway)
 			MarkResponseCommitted(c)
-			_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", payload)
-			if err := FlushGatewayResponse(w); err != nil {
+			_, deliveryErr := fmt.Fprintf(w, "event: error\ndata: %s\n\n", payload)
+			if deliveryErr == nil {
+				deliveryErr = FlushGatewayResponse(w)
+			}
+			if deliveryErr != nil {
 				markDisconnected()
+				return result(), errors.Join(failure.err, fmt.Errorf("stream usage incomplete: client disconnected: %w", deliveryErr))
 			}
 		}
 		return result(), failure.err
@@ -535,6 +540,22 @@ func (s *OpenAIGatewayService) relayAnthropicStream(ctx context.Context, resp *h
 				}
 				if event.Type == "error" {
 					return false
+				}
+				if toolMarkupGuard != nil {
+					var object map[string]any
+					if err := json.Unmarshal([]byte(payload), &object); err != nil {
+						status.protocolFailure = "invalid Anthropic event JSON"
+						return false
+					}
+					frames, err := toolMarkupGuard.filter(object, []string{raw})
+					if err != nil {
+						status.readErr = err
+						return false
+					}
+					raw = strings.Join(frames, "")
+					if raw == "" {
+						return true
+					}
 				}
 				if event.Type == "message_stop" || (event.Type == "message_delta" && event.Delta != nil && event.Delta.StopReason != "") {
 					if len(raw) > 2*maxLineSize-terminalFrames.Len() {

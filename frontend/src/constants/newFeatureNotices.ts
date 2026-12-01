@@ -4,6 +4,18 @@
  * browser; use a new ID to announce the feature again in a later release.
  */
 export const NEW_FEATURE_NOTICES = {
+  channelResponseModel: 'channel-response-model-20261129',
+  accountUpstreamErrors: 'account-upstream-errors-20261129',
+  proxyExitObservation: 'proxy-exit-observation-20261129',
+  usageUsernameColumn: 'usage-username-column-20261129',
+  managementMCP: 'management-mcp-20261129',
+  imageSafetyRecords: 'image-safety-records-20261129',
+
+  apiKeyMultiGroupPolicy: 'api-key-multi-group-policy-v1',
+  monitorV3ComponentModels: 'channel-monitor-v3-component-models',
+  adminKeyFullAccess: 'admin-key-full-access-compatibility',
+  upstreamBillingGroupSync: 'upstream-billing-group-sync',
+  headerOverrideVariables: 'header-override-identity-variables',
   domesticRouteAutoSchedule: 'domestic-route-auto-schedule',
   modelPlazaCurrency: 'model-plaza-display-currency-20261121',
   exaSearch: 'exa-search-provider',
@@ -61,7 +73,9 @@ export const NEW_FEATURE_NOTICES = {
   keyRiskSources: 'key-risk-per-key-source-restriction-initial-announcement',
   mistralBudgetUsage: 'mistral-budget-usage-initial-announcement',
   deepSeekSearch: 'deepseek-search-provider-initial-announcement',
+  deepSeekToolPricing: 'group-deepseek-tool-pricing-initial-announcement',
   groupAntiDistillation: 'group-openai-anti-distillation-initial-announcement',
+  groupNonStreamAntiDistillation: 'group-nonstream-scoped-anti-distillation-v2',
   channelPricingTransfer: 'channel-pricing-import-export-initial-announcement',
   channelPricingListActions: 'channel-pricing-list-actions-initial-announcement',
   smartOpsSidebar: 'smart-ops-sidebar-visibility-initial-announcement',
@@ -82,6 +96,7 @@ export const NEW_FEATURE_NOTICES = {
   vipAutoCreditEmail: 'vip-auto-credit-email',
   oauthInitialTOTPRotation429: 'oauth-initial-totp-rotation-on-429-initial-announcement',
   oauthInitialDisableScheduling429: 'oauth-initial-disable-scheduling-on-429-initial-announcement',
+  oauthImportScheduling: 'oauth-import-scheduling-initial-announcement',
   oauthInitialWSSettings: 'oauth-initial-ws-settings-initial-announcement',
   aiOpsCodex: 'ai-ops-codex-observe-initial-announcement',
   aiOpsProposalCancel: 'ai-ops-proposal-cancel-initial-announcement',
@@ -99,4 +114,5 @@ export const NEW_FEATURE_NOTICES = {
   openaiAccountMultiProxy: '2026-11-16-openai-account-multi-proxy',
   cacheTtlBillingFromRequest: 'anthropic-apikey-cache-ttl-billing-from-request-initial-announcement',
   accountProbePenalty: 'account-claude-probe-penalty-initial-announcement',
+  resendEmailProvider: 'resend-transactional-email-provider-v1',
 } as const
