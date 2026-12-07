@@ -253,6 +253,15 @@ func (s *GatewayService) shouldFailoverOn400(respBody []byte) bool {
 		return true
 	}
 
+	// 兼容型上游（多为中转池）在「当前账号不支持本次请求形态」时会回
+	// "The request could not be processed. Please check the request parameters."
+	// 同一份请求换一个账号往往能成功，属于账号级失败而非请求本身有错，
+	// 与 OpenAI 路径（isOpenAITransientProcessingError）保持一致地允许切换，
+	// 避免被当作参数错误直接回给客户端。
+	if strings.Contains(msg, "the request could not be processed") {
+		return true
+	}
+
 	return false
 }
 
@@ -776,6 +785,7 @@ func writeGatewayErrorResponse(c *gin.Context, status int, errType, message stri
 
 // streamingResult 流式响应结果
 type streamingResult struct {
+	passthroughUsage *AnthropicPayloadUsage
 	usageUnavailable bool // No upstream usage fields were observed; explicit zero remains available.
 	usage            *ClaudeUsage
 	firstTokenMs     *int
@@ -1268,7 +1278,9 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 				return flushErr
 			}
 			var sseErr *sseStreamErrorEventError
-			if !errors.As(err, &sseErr) || c.Writer.Written() || usage.hasObservedTokens() {
+			isSemanticError := errors.As(err, &sseErr)
+			safetyRejected := isSemanticError && isAnthropicStructuredSafetyRejection([]byte(sseErr.RawData))
+			if !isSemanticError || safetyRejected || c.Writer.Written() || usage.hasObservedTokens() || claudeToolRecoveryResent(c) {
 				message := "upstream stream protocol failure"
 				kind := "stream_protocol_error"
 				if errors.Is(err, errAnthropicToolCallMarkupAsText) {
@@ -1355,7 +1367,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 				status.readErr = io.EOF
 				if failure := status.failure(); failure != nil {
 					// An empty stream leaves no client message or measured usage to preserve.
-					if failure.errType == "stream_incomplete" && !c.Writer.Written() && !sawUpstreamLine && !usage.hasObservedTokens() {
+					if failure.errType == "stream_incomplete" && !c.Writer.Written() && !sawUpstreamLine && !usage.hasObservedTokens() && !claudeToolRecoveryResent(c) {
 						appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
 							ProxyID: opsUpstreamProxyID(account), ProxyName: opsUpstreamProxyName(account),
 							Platform: account.Platform, AccountID: account.ID, AccountName: account.Name,
@@ -1403,7 +1415,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 				// 默认 *net.OpError 的 Error() 会泄露内部 IP/端口和上游地址。完整 ev.err
 				// 仅在下方 LegacyPrintf 内部日志中保留供运维诊断。
 				disconnectMsg := "upstream stream disconnected: " + sanitizeStreamError(ev.err)
-				if !c.Writer.Written() && !usage.hasObservedTokens() {
+				if !c.Writer.Written() && !usage.hasObservedTokens() && !claudeToolRecoveryResent(c) {
 					logger.LegacyPrintf("service.gateway", "Upstream stream read error before any client output (account=%d), failing over: %v", account.ID, ev.err)
 					body, _ := json.Marshal(map[string]any{
 						"type": "error",
@@ -1424,6 +1436,9 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 				}
 				if err := flushToolCarry(); err != nil {
 					return clientGone(err)
+				}
+				if claudeToolRecoveryResent(c) {
+					MarkResponseCommitted(c)
 				}
 				if err := sendErrorEvent("stream_read_error", disconnectMsg); err != nil {
 					return clientGone(err)

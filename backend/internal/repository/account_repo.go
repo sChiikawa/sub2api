@@ -109,12 +109,14 @@ func stripCodexFingerprintSeedFromExtraUpdate(extra map[string]any) map[string]a
 	_, seedExists := extra["codex_fingerprint_seed"]
 	_, admissionExists := extra[service.OpenAITwoFAAdmissionExtraKey]
 	_, degradationExists := extra[service.OAuthDegradationActionExtraKey]
-	if !seedExists && !admissionExists && !degradationExists {
+	_, costGuardExists := extra[service.UpstreamCostGuardExtraKey]
+	_, costGuardStateExists := extra[service.UpstreamCostGuardStateExtraKey]
+	if !seedExists && !admissionExists && !degradationExists && !costGuardExists && !costGuardStateExists {
 		return extra
 	}
 	stripped := make(map[string]any, len(extra)-1)
 	for key, value := range extra {
-		if key == "codex_fingerprint_seed" || key == service.OpenAITwoFAAdmissionExtraKey || key == service.OAuthDegradationActionExtraKey {
+		if key == "codex_fingerprint_seed" || key == service.OpenAITwoFAAdmissionExtraKey || key == service.OAuthDegradationActionExtraKey || key == service.UpstreamCostGuardExtraKey || key == service.UpstreamCostGuardStateExtraKey {
 			continue
 		}
 		stripped[key] = value
@@ -144,7 +146,7 @@ func (r *accountRepository) Create(ctx context.Context, account *service.Account
 	if scoped := r.accountTransactionScope(ctx); scoped != r {
 		return scoped.Create(ctx, account)
 	}
-	if account != nil && account.InitialAPIKeyDisposition != nil {
+	if account != nil && (account.InitialAPIKeyDisposition != nil || len(account.InitialProxyIDs) > 0) {
 		groups := make([]service.AccountGroup, 0, len(account.GroupIDs))
 		for _, id := range account.GroupIDs {
 			groups = append(groups, service.AccountGroup{GroupID: id, Priority: 50})
@@ -189,8 +191,15 @@ func createAccountRecord(ctx context.Context, client *dbent.Client, account *ser
 		account.Schedulable = false
 	}
 
+	if len(account.InitialProxyIDs) > 0 {
+		if err := allocateInitialStaticProxy(ctx, client, account); err != nil {
+			return err
+		}
+	}
 	account.Extra = copyJSONMap(account.Extra)
 	delete(account.Extra, service.OAuthDegradationActionExtraKey)
+	delete(account.Extra, service.UpstreamCostGuardExtraKey)
+	delete(account.Extra, service.UpstreamCostGuardStateExtraKey)
 	if account.Platform == service.PlatformDeepseek {
 		delete(account.Extra, "deepseek_tools_supported")
 	}
@@ -474,6 +483,7 @@ func (r *accountRepository) GetByIDs(ctx context.Context, ids []int64) ([]*servi
 		if entAcc.Edges.Proxy != nil {
 			out.Proxy = proxyEntityToService(entAcc.Edges.Proxy)
 		}
+		out.GuardInitialProxy()
 
 		if groups, ok := groupsByAccount[entAcc.ID]; ok {
 			out.Groups = groups
@@ -967,6 +977,9 @@ func lockAndMergeAccountProbeExtra(
 		}
 	}
 	extra := service.MergeOpenAICodexTicketExtra(copyJSONMap(normalizeJSONMap(account.Extra)), currentExtra)
+	if required, _ := currentExtra[service.OAuthInitialProxyRequiredExtraKey].(bool); required {
+		extra[service.OAuthInitialProxyRequiredExtraKey] = true
+	}
 	if identityUnchanged {
 		extra = preserveCommittedCodexUsage(extra, currentExtra)
 	}
@@ -974,7 +987,7 @@ func lockAndMergeAccountProbeExtra(
 	// Isolation is server-owned. A normal save must use the latest value read
 	// under this row lock, including absence after a legitimate restoration.
 	// Never revive, erase or replace it from a client/service snapshot.
-	for _, key := range []string{service.OAuthDegradationActionExtraKey, service.QualityModelIsolationKey} {
+	for _, key := range []string{service.OAuthDegradationActionExtraKey, service.QualityModelIsolationKey, service.UpstreamCostGuardExtraKey, service.UpstreamCostGuardStateExtraKey} {
 		delete(extra, key)
 		if state, exists := currentExtra[key]; exists {
 			if extra == nil {
@@ -1143,7 +1156,7 @@ func lockAndMergeAccountProbeExtra(
 	// Resolve omission against the locked row, including a concurrent deletion.
 	// Do this after platform portability so omitted account-wide costs stay fresh;
 	// probe penalties still follow the platform transition's discard contract.
-	for _, key := range []string{service.AccountCostMultiplierExtraKey, service.AccountCostAutoSyncExtraKey, service.TokenProcurementBasisKey, service.ImagePurchasePricesKey, service.AccountProbePenaltyExtraKey} {
+	for _, key := range []string{service.AccountCostMultiplierExtraKey, service.AccountCostAutoSyncExtraKey, service.ModelWhitelistAutoSyncExtraKey, service.TokenProcurementBasisKey, service.ImagePurchasePricesKey, service.AccountProbePenaltyExtraKey} {
 		if service.AccountPlatformChanging(ctx) && key == service.AccountProbePenaltyExtraKey {
 			continue
 		}
@@ -1798,8 +1811,20 @@ func (r *accountRepository) ListOAuthRefreshCandidatePage(ctx context.Context, o
 			AND platform = ANY($1)
 			AND id > $2`
 	if options.ActiveOnly {
-		query += `
+		if options.IncludeRecoverableAuthFailures {
+			query += `
+			AND (status = 'active' OR (status = 'error' AND platform = 'openai' AND type = 'oauth'
+				AND parent_account_id IS NULL
+				AND error_message = 'Authentication failed (401): awaiting credential refresh and validation'
+				AND extra #>> '{recoverable_auth_failure,category}' = 'recoverable_auth_failure'
+				AND extra #>> '{recoverable_auth_failure,code}' IN ('invalid_token', 'access_token_invalid')
+				AND extra #>> '{recoverable_auth_failure,stage}' = 'upstream_auth'
+				AND extra #>> '{recoverable_auth_failure,action}' = 'refresh_token'
+				AND extra #>> '{recoverable_auth_failure,event_id}' <> ''))`
+		} else {
+			query += `
 			AND status = 'active'`
+		}
 	}
 	if options.IncludeSetupToken {
 		query += `
@@ -1980,6 +2005,7 @@ func (r *accountRepository) SetError(ctx context.Context, id int64, errorMsg str
 		UPDATE accounts
 		SET status = $2,
 			error_message = $3,
+			extra = extra - 'recoverable_auth_failure',
 			schedulable = CASE WHEN platform = $4 AND type = $5 THEN schedulable ELSE FALSE END,
 			updated_at = NOW()
 		WHERE id = $1 AND deleted_at IS NULL
@@ -4178,6 +4204,7 @@ func (r *accountRepository) accountsToService(ctx context.Context, accounts []*d
 				out.Proxy = proxy
 			}
 		}
+		out.GuardInitialProxy()
 		out.ProxyFallbackOriginID = acc.ProxyFallbackOriginID
 		if acc.ProxyFallbackOriginID != nil {
 			if op, ok := proxyMap[*acc.ProxyFallbackOriginID]; ok && op != nil {

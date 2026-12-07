@@ -23,6 +23,7 @@ import (
 )
 
 type Account struct {
+	InitialProxyIDs          []int64                       `json:"-"` // Server-owned, create-only pool selection.
 	InitialAPIKeyDisposition *OAuthAPIKeyDispositionConfig `json:"-"`
 	AuthConnectionID         string
 	AuthConnectionRevision   int64
@@ -284,12 +285,15 @@ func accountLoadPreferenceRate(account *Account, loadRate int) int {
 }
 
 func (a *Account) IsSchedulable() bool {
+	if a.ValidateInitialProxy() != nil {
+		return false
+	}
 	// Fail closed until the four gateway protocols and their final admission
 	// checks are implemented together. Manual switches cannot bypass this gate.
 	if a.IsGateway() || a.Platform == PlatformGateway {
 		return false
 	}
-	if !a.IsActive() || !a.Schedulable || a.PerformancePaused {
+	if !a.IsActive() || !a.Schedulable || a.PerformancePaused || HasUpstreamCostGuardHold(a.Extra) {
 		return false
 	}
 	now := time.Now()
@@ -2512,6 +2516,9 @@ func (a *Account) IsExcelBPSIgnoreEncryptedContentEnabled() bool {
 }
 
 func (a *Account) IsExcelBPSMihomoEnabled() bool {
+	if a.RequireInitialProxy() {
+		return false
+	}
 	if !a.IsExcelBPSEnabled() {
 		return false
 	}
