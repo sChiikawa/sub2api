@@ -465,11 +465,7 @@ func (s *OpenAIGatewayService) forwardExcelBPS(ctx context.Context, c *gin.Conte
 		return fail(400, "basispoints_request_invalid", err.Error())
 	}
 	if len(imagePolicy.reconciledBody) > 0 {
-		maxImageMiB, maxTotalMiB := imageSettings.Limits.MaxImageMiB, imageSettings.Limits.MaxTotalMiB
-		if imageSettings.Mode == ExcelBPSImageModeNative {
-			maxImageMiB, maxTotalMiB = 20, 32
-		}
-		if err = basispoints.ValidateImageBudget(body, maxImageMiB, maxTotalMiB); err != nil {
+		if err = basispoints.ValidateImageBudget(body, imageSettings.Limits.MaxImageMiB, imageSettings.Limits.MaxTotalMiB); err != nil {
 			return fail(400, "basispoints_request_invalid", err.Error())
 		}
 		body = imagePolicy.reconciledBody
@@ -478,7 +474,7 @@ func (s *OpenAIGatewayService) forwardExcelBPS(ctx context.Context, c *gin.Conte
 	var compactUsageWire map[string]any
 	var images *basispoints.NativeImages
 	if imageSettings.Enabled && imageSettings.Mode == ExcelBPSImageModeNative {
-		images, err = basispoints.PrepareNativeImagesWithLimit(body, imagePolicy.maxImages)
+		images, err = basispoints.PrepareNativeImagesWithLimits(body, imagePolicy.maxImages, imageSettings.Limits.MaxImageMiB, imageSettings.Limits.MaxTotalMiB)
 		if err == nil {
 			body, err = images.Body()
 		}

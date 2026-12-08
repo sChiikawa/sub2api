@@ -1380,6 +1380,7 @@ describe("admin SettingsView payment visible method controls", () => {
     expect((wrapper.get('#excel-bps-image-mode').element as HTMLSelectElement).value).toBe('native');
     expect(wrapper.find('#excel-bps-image-base-url').exists()).toBe(false);
     expect(wrapper.find('#excel-bps-image-max-images').exists()).toBe(true);
+    expect(wrapper.find('#excel-bps-image-max-total-mib').exists()).toBe(true);
     expect(wrapper.find('#excel-bps-image-storage-mib').exists()).toBe(false);
     await wrapper.find('form').trigger('submit.prevent');
     await flushPromises();

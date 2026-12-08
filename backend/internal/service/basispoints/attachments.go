@@ -69,9 +69,22 @@ func PrepareNativeImages(raw []byte) (*NativeImages, error) {
 // PrepareNativeImagesWithLimit is PrepareNativeImages with an administrator-
 // configurable per-request inline image limit.
 func PrepareNativeImagesWithLimit(raw []byte, maxImages int) (*NativeImages, error) {
+	return PrepareNativeImagesWithLimits(raw, maxImages, imageRelayMaxImageBytes>>20, imageRelayMaxRequestBytes>>20)
+}
+
+// PrepareNativeImagesWithLimits also applies administrator-configurable decoded
+// size limits per image and per request.
+func PrepareNativeImagesWithLimits(raw []byte, maxImages, maxImageMiB, maxTotalMiB int) (*NativeImages, error) {
 	if maxImages < 1 {
 		maxImages = imageRelayMaxRequestImages
 	}
+	if maxImageMiB < 1 {
+		maxImageMiB = imageRelayMaxImageBytes >> 20
+	}
+	if maxTotalMiB < 1 {
+		maxTotalMiB = imageRelayMaxRequestBytes >> 20
+	}
+	maxImageBytes, maxTotalBytes := int64(maxImageMiB)<<20, int64(maxTotalMiB)<<20
 	var source object
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
@@ -115,18 +128,18 @@ func PrepareNativeImagesWithLimit(raw []byte, maxImages int) (*NativeImages, err
 			plan.inlineCount++
 			// Apply the same administrator-configured image size and count
 			// safeguards as the temporary HTTPS relay before uploading natively.
-			mimeType, payload, err := relayImagePayload(rawURL, imageRelayMaxImageBytes>>20)
+			mimeType, payload, err := relayImagePayload(rawURL, maxImageMiB)
 			if err != nil {
 				return nil, err
 			}
 			hash := sha256.New()
 			reader := base64.NewDecoder(base64.StdEncoding, strings.NewReader(payload))
-			size, err := io.Copy(hash, io.LimitReader(reader, imageRelayMaxImageBytes+1))
+			size, err := io.Copy(hash, io.LimitReader(reader, maxImageBytes+1))
 			if err != nil || size == 0 {
 				return nil, fmt.Errorf("basispoints inline image contains invalid base64 data")
 			}
-			if size > imageRelayMaxImageBytes {
-				return nil, fmt.Errorf("basispoints inline image exceeds the 20 MiB limit")
+			if size > maxImageBytes {
+				return nil, fmt.Errorf("basispoints inline image exceeds the %d MiB limit", maxImageMiB)
 			}
 			config, format, err := image.DecodeConfig(base64.NewDecoder(base64.StdEncoding, strings.NewReader(payload)))
 			if err != nil || "image/"+format != mimeType {
@@ -136,8 +149,8 @@ func PrepareNativeImagesWithLimit(raw []byte, maxImages int) (*NativeImages, err
 				return nil, fmt.Errorf("basispoints inline image dimensions exceed the 64 megapixel limit")
 			}
 			total += size
-			if total > imageRelayMaxRequestBytes {
-				return nil, fmt.Errorf("basispoints inline images exceed the 32 MiB request limit")
+			if total > maxTotalBytes {
+				return nil, fmt.Errorf("basispoints inline images exceed the %d MiB request limit", maxTotalMiB)
 			}
 			attachment := InlineAttachment{MIME: mimeType, payload: payload, Size: size}
 			copy(attachment.digest[:], hash.Sum(nil))

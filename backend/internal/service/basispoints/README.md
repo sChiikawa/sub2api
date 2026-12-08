@@ -201,9 +201,11 @@ The server/global body limit, gateway body limit and reverse proxy can impose
 smaller limits; to admit bodies above their defaults, adjust them explicitly.
 Higher settings do not bypass those limits or provision memory or disk.
 
-Native attachments retain their 20 MiB per-image and 32 MiB per-request size
-limits and their bounded attachment-ID cache. The per-request image count is
-configurable in both modes. Both modes retain the 64-megapixel safeguard.
+Native attachments use the same configurable per-image and per-request size
+limits (defaults 20 MiB and 32 MiB) and retain their bounded attachment-ID
+cache. Storage and link lifetime settings apply only to the relay. The
+per-request image count is configurable in both modes. Both modes retain the
+64-megapixel safeguard.
 Relay download concurrency and automatic compaction checkpoint limits are
 unchanged. Large capacity settings require appropriate resource provisioning;
 these ceilings are not throughput or memory-use guarantees.
