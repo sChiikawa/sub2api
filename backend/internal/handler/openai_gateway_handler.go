@@ -1206,6 +1206,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 				reqLog.Info("openai.account_select_aborted_client_disconnected", zap.Error(err))
 				return
 			}
+			if abandonOpenAISameAccountRetry(c, err, reqLog) {
+				continue
+			}
 			if busyAccounts.requeue(failedAccountIDs) {
 				continue
 			}
@@ -2075,6 +2078,9 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 			if failoverClientGone(c) {
 				reqLog.Info("openai_messages.account_select_aborted_client_disconnected", zap.Error(err))
 				return
+			}
+			if abandonOpenAISameAccountRetry(c, err, reqLog) {
+				continue
 			}
 			if busyAccounts.requeue(failedAccountIDs) {
 				continue

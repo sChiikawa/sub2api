@@ -209,6 +209,11 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 		if failoverClientGone(c) {
 			return
 		}
+		// 同账号重试的固定写在 c.Request 的 ctx 上。每轮按当前请求 ctx 重新派生选号
+		// ctx，否则调度器看不到固定，选到别的账号后会在抢槽时被拒。
+		if freshCtx, ok := compositePoolSelectionRetryContext(c.Request.Context(), poolDenials); ok {
+			selectionCtx = freshCtx
+		}
 		reqLog.Debug("openai_chat_completions.account_selecting", zap.Int("excluded_account_count", len(failedAccountIDs)))
 		selection, scheduleDecision, err := h.gatewayService.SelectAccountWithSchedulerForCapability(
 			selectionCtx,
@@ -228,6 +233,9 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 			if errors.Is(err, service.ErrPriorityLatencyUnavailable) {
 				h.handleTurnAdmissionError(c, err, streamStarted)
 				return
+			}
+			if abandonOpenAISameAccountRetry(c, err, reqLog) {
+				continue
 			}
 			if busyAccounts.requeue(failedAccountIDs) {
 				continue
