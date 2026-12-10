@@ -157,6 +157,13 @@ export default {
     groupLabel: '分组',
     singleGroupHint: '站点已关闭多分组，只使用主分组。已有额外绑定会保留，重新开启后恢复。',
     additionalGroups: '同时使用其他分组',
+    groupPlatformFilter: '平台筛选',
+    allGroupPlatforms: '全部平台',
+    groupRateSort: '倍率排序',
+    groupDefaultOrder: '默认排序',
+    groupRateAscending: '倍率从低到高',
+    groupRateDescending: '倍率从高到低',
+    groupSelectionSummary: '显示 {visible} 个分组 · 已选 {selected}/{max}（含主分组）',
     multiGroupHint: '每次请求按站点策略选择可用分组，并按实际使用分组的当前价格计费；各组倍率可能不同。最多选择 20 个分组。',
     multiGroupCount: '自动分配 · {count} 个分组',
     providerLabel: '厂商',
@@ -355,6 +362,11 @@ export default {
     ccsClientSelect: {
       title: '选择客户端',
       description: '请选择您要导入到 CC-Switch 的客户端类型：',
+      transportTitle: '选择 Codex 传输方式',
+      codexHttp: 'Codex CLI (HTTP)',
+      codexHttpDesc: '使用 HTTP 流式传输',
+      codexWebSocket: 'Codex CLI (WebSocket)',
+      codexWebSocketDesc: '需要网关及所用反向代理支持 WebSocket',
       claudeCode: 'Claude Code',
       claudeCodeDesc: '导入为 Claude Code 配置',
       geminiCli: 'Gemini CLI',
@@ -431,6 +443,8 @@ export default {
     title: '使用记录',
     description: '查看和分析您的 API 使用历史',
     costDetails: '费用明细',
+    imageSafetyRejected: '生成失败 · 安全审核拒绝',
+    imageGenerationFailed: '生成失败',
     tokenDetails: 'Token 明细',
     cacheTtlOverriddenHint: '缓存 TTL Override 已启用',
     cacheTtlOverriddenLabel: 'TTL 替换',
@@ -632,7 +646,8 @@ export default {
       zhipu: '智谱 GLM',
       deepseek: 'DeepSeek',
       minimax: 'MiniMax',
-      opencode_go: 'OpenCode'
+      opencode_go: 'OpenCode',
+      ollama_cloud: 'Ollama Cloud'
     },
     // 检查模式（监控条目的工作方式）
     checkMode: {
@@ -890,6 +905,17 @@ export default {
       timePricingRowHintPeak: '；本行价格未含高峰倍率，与高峰时段 {window} 重叠的部分实付再乘 ×{multiplier}',
       timePricingWeekdays: '工作日',
       timePricingRateHint: '生效倍率 {rate} × 时段倍率 {multiplier}',
+      separatePricing: '单独定价',
+      basePriceMultiplierBasis: '相对默认基价 · 已计入折后价',
+      basePriceMultiplierHint: '标签为本站模型基价 ÷ 模型默认计费基价（币种换算前），不是分组倍率或相对人民币官方价的倍数。输入、输出和缓存分别计算；范围表示不同上下文档位。客户参考价已包含对应基价及分组/专属、分时倍率，无需再次相乘。服务档位与推理强度另按对应规则计费。',
+      basePriceFields: {
+        input_price: '输入',
+        output_price: '输出',
+        cache_read_price: '缓存读',
+        cache_write_price: '缓存写',
+        cache_write_1h_price: '缓存写 1h',
+        cache_write_12h_price: '缓存写 12h'
+      },
       paidPrice: '客户参考价（折后）',
       officialPrice: '官方参考价',
       rate: '折扣倍率',
@@ -952,6 +978,26 @@ export default {
       line3: '返利额度可随时转入账户余额。',
       line4: '新产生的返利需要经过冻结期后才能提现。'
     }
+  },
+
+  agentReseller: {
+    loadMore: '加载更早流水',
+    admin: {
+      confirmSettle: '请先完成站外结算，再登记本周期的待结算流水；同周期重试只回读原登记。此操作不会自动打款。',
+      title: '代理商与消费分润', description: '管理代理商、每组进货倍率、余额消费分润和线下结算。', search: '搜索用户邮箱或名称', agent: '代理商', customer: '普通用户', empty: '没有匹配用户', selectAgent: '选择用户以管理代理设置', agentEnabled: '代理商身份',
+      groupsTitle: '授权分组价格', groupsHint: '只授权标准余额分组。进货倍率由平台设定，卖出倍率由代理商编辑。', chooseGroup: '选择标准分组', purchaseMultiplier: '进货倍率', sellMultiplier: '卖出倍率', assignGroup: '授权分组', group: '分组', status: '状态', enabled: '启用', disabled: '停用', enable: '启用', disable: '停用', noGroups: '尚未授权分组',
+      ledgerTitle: '消费分润流水', totals: '累计 {commission} · 待结算 {pending} · 已结算 {settled}', from: '开始时间', to: '结束时间', settle: '登记线下结算', settledResult: '已登记结算 {amount}，共 {count} 条', time: '时间', customerCharge: '客户扣费', purchaseAmount: '进货额', commission: '分润', pending: '待结算', settled: '已结算', reversal: '冲销', reverse: '登记冲销', reversed: '已冲销', confirmReverse: '确认登记这笔消费分润冲销？这不会自动退款给客户。', noLedger: '尚无消费流水'
+    },
+    title: '代理商消费分润',
+    description: '为邀请客户设置已有分组的卖出倍率，查看余额消费分润。',
+    total: '累计分润',
+    pending: '待结算',
+    settled: '已结算',
+    group: '分组', purchase: '进货倍率', sell: '卖出倍率', customerCharge: '客户扣费', profit: '分润',
+    time: '时间', customer: '客户', status: '状态', reversal: '冲销',
+    noGroups: '暂无可调价分组', noLedger: '暂无消费流水',
+    formula: '客户扣费 = 原分组费用 × 卖出倍率；代理商分润 = 客户扣费 − 原分组费用 × 进货倍率。',
+    saved: '卖出倍率已保存', loadFailed: '加载代理商数据失败', saveFailed: '保存卖出倍率失败'
   },
 
   // Redeem

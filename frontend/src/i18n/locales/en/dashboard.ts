@@ -157,6 +157,13 @@ export default {
     groupLabel: 'Group',
     singleGroupHint: 'This site uses the primary group only. Existing additional bindings are preserved and resume when multi-group is enabled again.',
     additionalGroups: 'Use additional groups',
+    groupPlatformFilter: 'Platform filter',
+    allGroupPlatforms: 'All platforms',
+    groupRateSort: 'Sort by multiplier',
+    groupDefaultOrder: 'Default order',
+    groupRateAscending: 'Multiplier: low to high',
+    groupRateDescending: 'Multiplier: high to low',
+    groupSelectionSummary: 'Showing {visible} groups · {selected}/{max} selected (including primary)',
     multiGroupHint: 'Each request selects an available group according to site policy and uses that group’s current prices. Multipliers may differ between groups. Select up to 20 groups.',
     multiGroupCount: 'Auto · {count} groups',
     providerLabel: 'Provider',
@@ -350,6 +357,11 @@ export default {
     ccsClientSelect: {
       title: 'Select Client',
       description: 'Please select the client type to import to CC-Switch:',
+      transportTitle: 'Select Codex Transport',
+      codexHttp: 'Codex CLI (HTTP)',
+      codexHttpDesc: 'Use HTTP streaming',
+      codexWebSocket: 'Codex CLI (WebSocket)',
+      codexWebSocketDesc: 'Requires WebSocket support on the gateway and any reverse proxy',
       claudeCode: 'Claude Code',
       claudeCodeDesc: 'Import as Claude Code configuration',
       geminiCli: 'Gemini CLI',
@@ -426,6 +438,8 @@ export default {
     title: 'Usage Records',
     description: 'View and analyze your API usage history',
     costDetails: 'Cost Breakdown',
+    imageSafetyRejected: 'Generation failed · Safety rejection',
+    imageGenerationFailed: 'Generation failed',
     tokenDetails: 'Token Breakdown',
     cacheTtlOverriddenHint: 'Cache TTL Override enabled',
     cacheTtlOverriddenLabel: 'TTL Override',
@@ -627,7 +641,8 @@ export default {
       zhipu: 'Zhipu GLM',
       deepseek: 'DeepSeek',
       minimax: 'MiniMax',
-      opencode_go: 'OpenCode'
+      opencode_go: 'OpenCode',
+      ollama_cloud: 'Ollama Cloud'
     },
     // Check modes (how a monitor performs its checks)
     checkMode: {
@@ -886,6 +901,17 @@ export default {
         '; prices in this row exclude the peak-hour rate — where this period overlaps the peak hours {window}, the overlapping portion is additionally multiplied by ×{multiplier}',
       timePricingWeekdays: 'Weekdays',
       timePricingRateHint: 'Effective rate {rate} × period multiplier {multiplier}',
+      separatePricing: 'Custom pricing',
+      basePriceMultiplierBasis: 'Versus default base · included in discounted price',
+      basePriceMultiplierHint: 'Site model base price divided by the default model billing base, before currency conversion. This is not the group rate or a ratio to the CNY official price. Input, output and cache are compared separately; ranges cover context tiers. Your reference price already includes this base and group/personal and time rates; do not multiply it again. Service tier and reasoning effort rules apply separately.',
+      basePriceFields: {
+        input_price: 'Input',
+        output_price: 'Output',
+        cache_read_price: 'Cache read',
+        cache_write_price: 'Cache write',
+        cache_write_1h_price: 'Cache write 1h',
+        cache_write_12h_price: 'Cache write 12h'
+      },
       paidPrice: 'Your Reference Price (Discounted)',
       officialPrice: 'Official Reference',
       rate: 'Rate',
@@ -948,6 +974,24 @@ export default {
       line3: 'Transfer rebate quota to balance at any time.',
       line4: 'Newly earned rebates may have a waiting period before they can be transferred.'
     }
+  },
+
+  agentReseller: {
+    loadMore: 'Load earlier entries',
+    admin: {
+      confirmSettle: 'Complete the off-site settlement first. This records pending entries in this period; a retry returns the original batch. No money is sent automatically.',
+      title: 'Agent consumption commission', description: 'Manage agents, group purchase multipliers, usage commission, and offline settlements.', search: 'Search users by name or email', agent: 'Agent', customer: 'Regular user', empty: 'No matching users', selectAgent: 'Select a user to manage agent pricing', agentEnabled: 'Agent role',
+      groupsTitle: 'Assigned group prices', groupsHint: 'Only standard balance groups can be assigned. The platform sets purchase rates; agents edit sale rates.', chooseGroup: 'Choose a standard group', purchaseMultiplier: 'Purchase multiplier', sellMultiplier: 'Selling multiplier', assignGroup: 'Assign group', group: 'Group', status: 'Status', enabled: 'Enabled', disabled: 'Disabled', enable: 'Enable', disable: 'Disable', noGroups: 'No groups assigned',
+      ledgerTitle: 'Consumption commission ledger', totals: 'Total {commission} · Pending {pending} · Settled {settled}', from: 'From', to: 'To', settle: 'Record offline settlement', settledResult: 'Recorded {amount} settlement for {count} entries', time: 'Time', customerCharge: 'Customer charge', purchaseAmount: 'Purchase amount', commission: 'Commission', pending: 'Pending', settled: 'Settled', reversal: 'Reversal', reverse: 'Record reversal', reversed: 'Reversed', confirmReverse: 'Record a commission reversal? This does not refund the customer balance.', noLedger: 'No usage ledger entries'
+    },
+    title: 'Agent consumption commission',
+    description: 'Set selling multipliers for assigned groups and review balance usage commission.',
+    total: 'Total commission', pending: 'Pending', settled: 'Settled',
+    group: 'Group', purchase: 'Purchase', sell: 'Sell', customerCharge: 'Customer charge', profit: 'Commission',
+    time: 'Time', customer: 'Customer', status: 'Status', reversal: 'Reversal',
+    noGroups: 'No assigned groups', noLedger: 'No usage ledger entries',
+    formula: 'Customer charge = base group cost × selling multiplier; commission = customer charge − base group cost × purchase multiplier.',
+    saved: 'Selling multiplier saved', loadFailed: 'Failed to load agent data', saveFailed: 'Failed to save selling multiplier'
   },
 
   // Redeem
