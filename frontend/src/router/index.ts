@@ -248,6 +248,12 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/video-tasks',
+    name: 'VideoTasks',
+    component: () => import('@/views/user/VideoTasksView.vue'),
+    meta: { requiresAuth: true, title: 'Video tasks', titleKey: 'videoTasks.title', descriptionKey: 'videoTasks.description' }
+  },
+  {
     path: '/usage',
     name: 'Usage',
     component: () => import('@/views/user/UsageEntryView.vue'),
@@ -507,6 +513,7 @@ const routes: RouteRecordRaw[] = [
   },
 
   // ==================== Admin Routes ====================
+  { path: '/admin/load-balancer', name: 'AdminLoadBalancer', component: () => import('@/views/admin/LoadBalancerView.vue'), meta: { requiresAuth: true, requiresAdmin: true, titleKey: 'loadBalancer.title', descriptionKey: 'loadBalancer.description' } },
   {
     path: '/admin',
     redirect: '/admin/dashboard'

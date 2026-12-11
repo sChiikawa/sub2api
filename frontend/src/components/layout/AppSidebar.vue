@@ -858,6 +858,7 @@ function buildSelfNavSections(withDashboard: boolean): NavSection[] {
       label: t('nav.customerTools'),
       items: [
         ...(hasRoute('/connect') ? [{ path: '/connect', label: t('nav.customerConnect'), icon: ChannelIcon }] : []),
+        ...(hasRoute('/video-tasks') && !authStore.isAdmin && !authStore.isObserver ? [{ path: '/video-tasks', label: t('videoTasks.title'), icon: BatchImageIcon }] : []),
         { path: '/batch-image', label: t('nav.batchImage'), icon: BatchImageIcon, hideInSimpleMode: true, featureFlag: flagBatchImageAccess },
         { path: '/pelican-showcase', label: t('nav.pelicanShowcase'), icon: GalleryIcon, featureFlag: flagPelicanShowcase },
         { path: '/settings/mcp', label: t('mcp.title'), icon: MCPIcon, featureFlag: flagMCP },
@@ -943,6 +944,7 @@ const adminNavItems = computed((): NavItem[] => {
   const baseItems: NavItem[] = [
     { path: '/admin/dashboard', label: t('nav.dashboard'), icon: DashboardIcon },
     { path: '/admin/ops', label: t('nav.ops'), icon: OpsMonitoringIcon, featureFlag: flagOpsMonitoring },
+    { path: '/admin/load-balancer', label: t('loadBalancer.title'), icon: ServerIcon, noticeId: NEW_FEATURE_NOTICES.loadBalancer },
     { path: '/admin/users', label: t('nav.users'), icon: UsersIcon, hideInSimpleMode: true },
     { path: '/admin/groups', label: t('nav.groups'), icon: FolderIcon },
     {
