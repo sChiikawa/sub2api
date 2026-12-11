@@ -14,8 +14,10 @@ func newStrictSessionFixture() *stickyEscapeRebindFixture {
 	return f
 }
 
-func TestStrictSessionAffinityWaitsWithoutChangingOwner(t *testing.T) {
+// 账号健康度变差不会让严格绑定的会话换号。
+func TestStrictSessionAffinityIgnoresHealthEscape(t *testing.T) {
 	f := newStrictSessionFixture()
+	f.concurrency.acquireResults[947101] = true
 	f.request.StickyWeighted = true
 	for range 5 {
 		f.scheduler.stats.report(947101, false, nil)
@@ -23,8 +25,33 @@ func TestStrictSessionAffinityWaitsWithoutChangingOwner(t *testing.T) {
 	selected, decision, err := f.scheduler.Select(context.Background(), f.request)
 	require.NoError(t, err)
 	require.Equal(t, int64(947101), selected.Account.ID)
-	require.NotNil(t, selected.WaitPlan)
+	require.True(t, selected.Acquired)
 	require.True(t, decision.StickySessionHit)
+	require.Equal(t, int64(947101), f.cache.sessionBindings["openai:rebind-session"])
+	releaseStickyEscapeRebindSelection(selected)
+}
+
+// 严格绑定的账号并发已满时不排队：换到有空槽的账号并改绑。
+func TestStrictSessionAffinityMovesWhenOwnerIsFull(t *testing.T) {
+	f := newStrictSessionFixture()
+	selected, _, err := f.scheduler.Select(context.Background(), f.request)
+	require.NoError(t, err)
+	require.Equal(t, int64(947102), selected.Account.ID)
+	require.True(t, selected.Acquired)
+	require.Nil(t, selected.WaitPlan)
+	require.Equal(t, int64(947102), f.cache.sessionBindings["openai:rebind-session"])
+	releaseStickyEscapeRebindSelection(selected)
+}
+
+// 同账号重试仍留在严格绑定的原账号上，由 handler 决定满槽后是否放弃重试。
+func TestStrictSessionAffinityRetryOwnerStaysWhenFull(t *testing.T) {
+	f := newStrictSessionFixture()
+	ctx := WithOpenAISameAccountRetry(context.Background(), 947101, &UpstreamFailoverError{RetryableOnSameAccount: true})
+	selected, _, err := f.scheduler.Select(ctx, f.request)
+	require.NoError(t, err)
+	require.Equal(t, int64(947101), selected.Account.ID)
+	require.NotNil(t, selected.WaitPlan)
+	require.True(t, selected.WaitPlan.Pinned)
 	require.Equal(t, int64(947101), f.cache.sessionBindings["openai:rebind-session"])
 }
 
@@ -93,11 +120,19 @@ func TestStrictSessionAffinityLosingFirstTurnReleasesSlot(t *testing.T) {
 
 func TestStrictSessionAffinityWorksWithAdvancedSchedulerOff(t *testing.T) {
 	f := newStrictSessionFixture()
+	f.concurrency.acquireResults[947101] = true
 	selected, decision, err := f.service.SelectAccountWithScheduler(context.Background(), f.request.GroupID, "", f.request.SessionHash, f.request.RequestedModel, nil, OpenAIUpstreamTransportAny, false)
 	require.NoError(t, err)
 	require.Equal(t, int64(947101), selected.Account.ID)
 	require.True(t, decision.StickySessionHit)
-	require.NotNil(t, selected.WaitPlan)
+	releaseStickyEscapeRebindSelection(selected)
+
+	// 原账号失败后不跨账号回退：普通调度会换到 947102，严格绑定直接返回错误。
+	failed := map[int64]struct{}{947101: {}}
+	selected, _, err = f.service.SelectAccountWithScheduler(context.Background(), f.request.GroupID, "", f.request.SessionHash, f.request.RequestedModel, failed, OpenAIUpstreamTransportAny, false)
+	require.Error(t, err)
+	require.Nil(t, selected)
+	require.Equal(t, int64(947101), f.cache.sessionBindings["openai:rebind-session"])
 }
 
 func TestQwenAccountStrictSessionAffinityIsOptIn(t *testing.T) {

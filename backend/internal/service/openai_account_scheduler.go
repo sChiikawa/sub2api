@@ -628,7 +628,12 @@ func (s *defaultOpenAIAccountScheduler) Select(
 		return nil, decision, err
 	}
 	if req.StrictSessionAffinity && openAISameAccountRetryFromContext(ctx).accountID <= 0 {
-		return s.selectStrictSessionAccount(ctx, req)
+		strictSelection, strictDecision, strictErr := s.selectStrictSessionAccount(ctx, req)
+		if !errors.Is(strictErr, errOpenAIStrictSessionOwnerBusy) {
+			return strictSelection, strictDecision, strictErr
+		}
+		// 严格绑定的账号并发已满：本次按普通粘性会话继续选号。
+		req.StrictSessionAffinity = false
 	}
 
 	if priorityHardStopApplies(s.service.prioritySchedulingRuntimeConfig(), req) {

@@ -22,9 +22,21 @@ func strictSessionUnavailable(reason string) error {
 	return fmt.Errorf("%w: strict session affinity %s", ErrNoAvailableAccounts, reason)
 }
 
+// errOpenAIStrictSessionOwnerBusy 表示严格绑定的账号并发槽已满。Select 收到后按
+// 普通粘性会话选号：换到有空槽的账号并改绑，而不是在原账号上排队。
+var errOpenAIStrictSessionOwnerBusy = fmt.Errorf("%w: strict session owner is busy", ErrNoAvailableAccounts)
+
+// strictSessionMovesWhenBusy 判断严格绑定的账号满槽时能否换号。分组级严格绑定只是
+// 调度策略，可以换；Qwen 的会话缓存留在原账号上，同账号重试也必须留在原账号。
+func strictSessionMovesWhenBusy(ctx context.Context, req OpenAIAccountScheduleRequest, selection *AccountSelectionResult) bool {
+	return selection != nil && selection.Account != nil && !selection.Acquired && selection.WaitPlan != nil &&
+		req.Platform == PlatformOpenAI && !selection.Account.QwenStrictSessionAffinity() &&
+		openAISameAccountRetryFromContext(ctx).accountID <= 0
+}
+
 // Strict affinity is an opt-in group policy. Ownership outlives a temporary
-// failure or capacity shortage; only expiry of the existing sticky TTL starts
-// a new session assignment. A failed request never searches a second account.
+// failure; only expiry of the existing sticky TTL or a full owner starts a new
+// session assignment. A failed request never searches a second account.
 func (s *defaultOpenAIAccountScheduler) selectStrictSessionAccount(ctx context.Context, req OpenAIAccountScheduleRequest) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
 	decision := OpenAIAccountScheduleDecision{}
 	if strings.TrimSpace(req.SessionHash) == "" || s.service.cache == nil {
@@ -85,6 +97,10 @@ func (s *defaultOpenAIAccountScheduler) selectStrictSessionAccount(ctx context.C
 	if ownerID > 0 && selection.Account.ID != ownerID {
 		return reject("selected account differs from the owner")
 	}
+	// 满槽时不认领、不排队，交回 Select 换号。
+	if strictSessionMovesWhenBusy(ctx, req, selection) {
+		return nil, OpenAIAccountScheduleDecision{}, errOpenAIStrictSessionOwnerBusy
+	}
 	// Claim before returning even a WaitPlan. Concurrent first turns must not
 	// enqueue/dispatch to different accounts. Production uses the existing Redis
 	// compare-and-swap against the original observation; a losing turn fails.
@@ -94,7 +110,7 @@ func (s *defaultOpenAIAccountScheduler) selectStrictSessionAccount(ctx context.C
 		}
 		return nil, OpenAIAccountScheduleDecision{}, err
 	}
-	// The claim makes this account the owner; a full owner is waited for, never switched.
+	// 走到这里仍未抢到槽的只有不能换号的请求（Qwen、同账号重试）：在原账号上排队。
 	if selection.WaitPlan != nil {
 		selection.WaitPlan.Pinned = true
 	}

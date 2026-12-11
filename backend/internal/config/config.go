@@ -1806,7 +1806,8 @@ func (w GatewayOpenAIWSSchedulerScoreWeights) IsValid() bool {
 // GatewayOpenAISchedulerConfig OpenAI 高级调度器配置。
 type GatewayOpenAISchedulerConfig struct {
 	// StrictSessionAffinityGroupIDs pins text sessions in these groups to one
-	// account for the sticky TTL, including failures and capacity pressure.
+	// account for the sticky TTL, including failures. A full owner moves the
+	// session to an account with a free slot instead of queueing.
 	StrictSessionAffinityGroupIDs []int64 `mapstructure:"strict_session_affinity_group_ids"`
 	// StickyEscapeEnabled: 是否允许 session_hash sticky 在账号健康度劣化时临时逃逸
 	StickyEscapeEnabled bool `mapstructure:"sticky_escape_enabled"`
