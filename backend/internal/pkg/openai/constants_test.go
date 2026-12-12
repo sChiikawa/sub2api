@@ -23,6 +23,18 @@ func TestDefaultModelsIncludeGPT6Astra(t *testing.T) {
 	require.Equal(t, "GPT-6 Astra", displayName)
 }
 
+func TestDefaultModelsIncludeGPT63Astra(t *testing.T) {
+	var found []Model
+	for _, model := range DefaultModels {
+		if model.ID == "gpt-6.3-astra" {
+			found = append(found, model)
+		}
+	}
+	require.Len(t, found, 1)
+	require.Equal(t, "GPT-6.3 Astra", found[0].DisplayName)
+	require.Equal(t, "openai", found[0].OwnedBy)
+}
+
 func TestDefaultModelsPreferConcreteGPT56SolForAccountTests(t *testing.T) {
 	require.NotEmpty(t, DefaultModels)
 	require.Equal(t, "gpt-5.6-sol", DefaultModels[0].ID)

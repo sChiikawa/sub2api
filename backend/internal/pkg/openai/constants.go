@@ -32,6 +32,8 @@ var DefaultModels = []Model{
 	{ID: "gpt-6-luna", Object: "model", Created: 1790035200, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6 Luna"},
 	{ID: "gpt-6-astra", Object: "model", Created: 1788480000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6 Astra"},
 	// Created records the local catalog addition date, not an upstream release date.
+	// gpt-6.3-astra 的推理强度档位没有可核对的来源，这里不声明 reasoning_efforts。
+	{ID: "gpt-6.3-astra", Object: "model", Created: 1797033600, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.3 Astra"},
 	{ID: "gpt-6.2-astra", Object: "model", Created: 1794787200, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.2 Astra", ReasoningEfforts: []string{"low", "medium", "high", "xhigh", "max"}},
 	{ID: "gpt-6.2-astra-pro", Object: "model", Created: 1794787200, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.2 Astra Pro", ReasoningEfforts: []string{"low", "medium", "high", "xhigh", "max"}},
 	{ID: "gpt-6.2-sol", Object: "model", Created: 1794787200, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.2 Sol", ReasoningEfforts: []string{"low", "medium", "high", "xhigh", "max"}},
