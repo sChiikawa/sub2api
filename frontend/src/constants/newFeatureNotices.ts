@@ -87,6 +87,7 @@ export const NEW_FEATURE_NOTICES = {
   userIdCopy: 'user-id-copy-initial-announcement',
   accountAverageCache: 'account-average-cache-initial-announcement',
   pelicanRandomQuestionBank: 'pelican-random-question-bank',
+  pelicanQuestionBankEditor: 'pelican-question-bank-editor',
   antigravityUsageQuery: 'antigravity-usage-query-initial-announcement',
   openaiCacheWriteTTL12h: 'openai-cache-write-12h-initial-announcement',
   easyPayRefundSuccessCode: 'easypay-refund-success-code-initial-announcement',
@@ -157,4 +158,6 @@ export const NEW_FEATURE_NOTICES = {
   ipRiskAccessRecords: 'ip-risk-access-records-tab-v1',
   channelMonitorStreamProbe: 'channel-monitor-stream-probe-20261208',
   nativeCNPlatforms: 'native-mimo-doubao-hunyuan-platforms-v1',
+  openaiRelayIgnoreDefaultTier: 'openai-relay-ignore-default-tier-v1',
+  openaiAutoResetWindows: 'openai-auto-reset-windows-v1',
 } as const

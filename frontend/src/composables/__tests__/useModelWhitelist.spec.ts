@@ -122,6 +122,7 @@ describe('useModelWhitelist', () => {
     expect(models).toContain('gpt-6')
     expect(models).toContain('gpt-6-astra')
     expect(models).toContain('gpt-6.3-astra')
+    expect(models).toContain('gpt-6.2-sol')
     expect(models).toContain('gpt-6.2-astra')
     expect(models).toContain('gpt-6.2-astra-pro')
     expect(models).toContain('gpt-6.2-sol')
