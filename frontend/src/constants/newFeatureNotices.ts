@@ -4,11 +4,15 @@
  * browser; use a new ID to announce the feature again in a later release.
  */
 export const NEW_FEATURE_NOTICES = {
+  usageDiscountPreview: 'usage-discount-preview-20261214',
  companyCollaboration: 'company-teams-subsites-20261211',
+  persistentProbe: 'iq-persistent-probe-v1',
   geminiUpstreamProtocols: 'gemini-multiple-upstream-protocols-20261211',
   loadBalancer: 'current-site-load-balancer-controller-v1',
+  loadBalancerWorkerManagement: 'load-balancer-web-maintenance-v1',
   loadBalancerForceUpgrade: 'load-balancer-force-upgrade-initial-announcement',
   poolErrorGuard: 'account-pool-error-rate-threshold-20261210',
+  balanceMergeSettlement: 'balance-merge-settlement-v1',
   upstreamBalanceRecovery: 'upstream-balance-recovery-20261210',
   mediaGeneration: 'media-generation-workspace-20261208',
   grokSkipServerErrorPause: 'grok-skip-server-error-pause-20261208',
@@ -122,6 +126,7 @@ export const NEW_FEATURE_NOTICES = {
   apiKeyModelPolicy: 'api-key-model-policy-initial-announcement',
   apiKeyLongContext: 'api-key-long-context-control-initial-announcement',
   apiKeyContextTokenLimit: 'api-key-context-token-limit-initial-announcement',
+  apiKeyAccountAllowlist: 'api-key-account-allowlist-v1',
   usageRecordsApi: 'usage-records-api-initial-announcement',
   apiKeyUsageDateRange: 'api-key-usage-date-range-initial-announcement',
   providerProfit: 'profit-operations-provider-reconciliation',
