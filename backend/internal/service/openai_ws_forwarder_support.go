@@ -585,8 +585,23 @@ func (s *OpenAIGatewayService) selectAccountByPreviousResponseIDForCapability(
 			ReleaseFunc: result.ReleaseFunc,
 		}), nil
 	}
-	// The account that owns this response has no free slot. Callers select
-	// another account instead of waiting on this one.
+	// The account that owns this response has no free slot. A key limited to
+	// selected accounts or to its primary group cannot continue the response
+	// elsewhere, so it waits for the owner.
+	if apiKeyAccountScopeRestricted(ctx) && s.concurrencyService != nil {
+		cfg := s.schedulingConfig()
+		return attachSelectionProfitGate(ctx, &AccountSelectionResult{
+			Account: account,
+			WaitPlan: &AccountWaitPlan{
+				AccountID:      accountID,
+				MaxConcurrency: account.Concurrency,
+				Timeout:        cfg.StickySessionWaitTimeout,
+				MaxWaiting:     cfg.StickySessionMaxWaiting,
+				Pinned:         true,
+			},
+		}), nil
+	}
+	// Every other caller selects another account instead of waiting.
 	return nil, nil
 }
 

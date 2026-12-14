@@ -837,7 +837,7 @@ func (s *defaultOpenAIAccountScheduler) Select(
 				selection = nil
 			}
 		}
-		if selection != nil && selection.Account != nil && selection.Acquired {
+		if selection != nil && selection.Account != nil && (selection.Acquired || selection.WaitPlan != nil) {
 			decision.Layer = openAIAccountScheduleLayerPreviousResponse
 			decision.StickyPreviousHit = true
 			decision.SelectedAccountID = selection.Account.ID

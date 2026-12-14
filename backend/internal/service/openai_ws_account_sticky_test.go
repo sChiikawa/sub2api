@@ -285,6 +285,7 @@ func TestOpenAIGatewayService_SelectAccountByPreviousResponseID_BusyKeepsSticky(
 	accounts := []Account{
 		{
 			ID:          21,
+			GroupIDs:    []int64{groupID},
 			Platform:    PlatformOpenAI,
 			Type:        AccountTypeAPIKey,
 			Status:      StatusActive,
@@ -338,6 +339,18 @@ func TestOpenAIGatewayService_SelectAccountByPreviousResponseID_BusyKeepsSticky(
 	selection, err := svc.SelectAccountByPreviousResponseID(ctx, &groupID, "resp_prev_busy", "gpt-5.1", nil, false)
 	require.NoError(t, err)
 	require.Nil(t, selection)
+
+	// 限定了可用账号的密钥不能换号续接，原账号满了就排队等它。
+	restricted := WithAPIKeyGroupConstraint(ctx, &APIKey{AllowedAccountIDs: []int64{21}})
+	selection, err = svc.SelectAccountByPreviousResponseID(restricted, &groupID, "resp_prev_busy", "gpt-5.1", nil, false)
+	require.NoError(t, err)
+	require.NotNil(t, selection)
+	require.NotNil(t, selection.Account)
+	require.Equal(t, int64(21), selection.Account.ID)
+	require.False(t, selection.Acquired)
+	require.NotNil(t, selection.WaitPlan)
+	require.Equal(t, int64(21), selection.WaitPlan.AccountID)
+	require.True(t, selection.WaitPlan.Pinned)
 }
 
 func TestOpenAIGatewayService_SelectAccountByPreviousResponseID_CapabilityMismatchKeepsSticky(t *testing.T) {
