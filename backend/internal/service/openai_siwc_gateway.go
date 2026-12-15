@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -75,6 +76,7 @@ func normalizeSIWCBody(body []byte) ([]byte, error) {
 						return nil, infraerrors.BadRequest("OPENAI_SIWC_UNSUPPORTED_TOOL", "SIWC namespaces support function/custom tools")
 					}
 				}
+				ensureSIWCNamespaceDescription(tool)
 				grouped = append(grouped, tool)
 			case "web_search", "web_search_preview":
 				grouped = append(grouped, tool)
@@ -93,12 +95,24 @@ func normalizeSIWCBody(body []byte) ([]byte, error) {
 				}
 			}
 			if !merged {
-				grouped = append(grouped, map[string]any{"type": "namespace", "name": "functions", "tools": local})
+				namespace := map[string]any{"type": "namespace", "name": "functions", "tools": local}
+				ensureSIWCNamespaceDescription(namespace)
+				grouped = append(grouped, namespace)
 			}
 		}
 		payload["tools"] = grouped
 	}
 	return json.Marshal(payload)
+}
+
+// The Responses API rejects a namespace that has no description
+// ("Missing required parameter: 'tools[N].description'").
+func ensureSIWCNamespaceDescription(namespace map[string]any) {
+	if text, _ := namespace["description"].(string); strings.TrimSpace(text) != "" {
+		return
+	}
+	name, _ := namespace["name"].(string)
+	namespace["description"] = "Tools in the " + name + " namespace."
 }
 
 func (s *OpenAIGatewayService) buildSIWCRequest(ctx context.Context, c *gin.Context, body []byte, token string) (*http.Request, error) {
