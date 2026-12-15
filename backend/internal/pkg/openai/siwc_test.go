@@ -52,7 +52,7 @@ func TestSIWCReturningAuthorizationReusesRegistration(t *testing.T) {
 	first, err := url.Parse(BuildSIWCAuthorizationURL("state", "pkce", "nonce", "urn:uuid:host", "", "", "email@example.test"))
 	require.NoError(t, err)
 	require.Equal(t, SIWCDynamicClientID, first.Query().Get("client_id"))
-	require.Equal(t, "Sub2API", first.Query().Get("agent_name_hint"))
+	require.Equal(t, "magpie", first.Query().Get("agent_name_hint"))
 	next, err := url.Parse(BuildSIWCAuthorizationURL("new-state", "new-pkce", "new-nonce", "urn:uuid:host", "issued", "saved-id-token", "email@example.test"))
 	require.NoError(t, err)
 	require.Equal(t, "issued", next.Query().Get("client_id"))

@@ -39,7 +39,7 @@ func TestSIWCHeadersUseIsolatedSessionAndLocalClientIdentity(t *testing.T) {
 	svc := &OpenAIGatewayService{}
 	req, err := svc.buildSIWCRequest(context.Background(), c, []byte(`{"stream":false}`), "siwc-access")
 	require.NoError(t, err)
-	require.Equal(t, "Sub2API ("+runtime.GOOS+"; "+runtime.GOARCH+")", req.Header.Get("User-Agent"))
+	require.Equal(t, "magpie ("+runtime.GOOS+"; "+runtime.GOARCH+")", req.Header.Get("User-Agent"))
 	require.Equal(t, "text/event-stream", req.Header.Get("Accept"))
 	require.Equal(t, generateSessionUUID(isolateOpenAIUpstreamSessionID(0, account, "client-session")), req.Header.Get("session_id"))
 	require.NotEmpty(t, req.Header.Get("X-Client-Request-Id"))
@@ -64,7 +64,7 @@ func TestSIWCHeadersUseIsolatedSessionAndLocalClientIdentity(t *testing.T) {
 	_, err = sender.doOpenAIUpstream(req, "", account)
 	require.Error(t, err)
 	require.NotNil(t, capture.lastReq)
-	require.Equal(t, "Sub2API ("+runtime.GOOS+"; "+runtime.GOARCH+")", capture.lastReq.Header.Get("User-Agent"))
+	require.Equal(t, "magpie ("+runtime.GOOS+"; "+runtime.GOARCH+")", capture.lastReq.Header.Get("User-Agent"))
 	require.Equal(t, next.Header.Get("session_id"), capture.lastReq.Header.Get("session_id"))
 	require.Empty(t, capture.lastReq.Header.Get("Cookie"))
 	require.Empty(t, capture.lastReq.Header.Get("ChatGPT-Account-ID"))

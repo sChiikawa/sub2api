@@ -19,6 +19,10 @@ const SIWCResource = "https://api.openai.com/v1"
 const SIWCDirectScope = "chatgpt.tokens.use.direct"
 const SIWCScopes = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
 
+// SIWCAgentName is the app name sent on first registration and as the
+// User-Agent product of SIWC inference requests.
+const SIWCAgentName = "magpie"
+
 func BuildSIWCAuthorizationURL(state, challenge, nonce, hostID, clientID, hint, email string) string {
 	if clientID == "" {
 		clientID = SIWCDynamicClientID
@@ -27,7 +31,7 @@ func BuildSIWCAuthorizationURL(state, challenge, nonce, hostID, clientID, hint, 
 		"resource": {SIWCResource}, "scope": {SIWCScopes}, "state": {state}, "nonce": {nonce},
 		"ext_agent_host_id": {hostID}, "code_challenge_method": {"S256"}, "code_challenge": {challenge}}
 	if clientID == SIWCDynamicClientID {
-		q.Set("agent_name_hint", "Sub2API")
+		q.Set("agent_name_hint", SIWCAgentName)
 	} else if hint != "" {
 		q.Set("id_token_hint", hint)
 	}
