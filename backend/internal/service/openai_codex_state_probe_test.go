@@ -305,15 +305,40 @@ func TestProbeOpenAICodexStateRateLimitedContinuationIsInconclusive(t *testing.T
 	require.Equal(t, http.StatusTooManyRequests, result.ContinueStatus)
 }
 
-func TestProbeOpenAICodexStateFailedStreamIsNotDegraded(t *testing.T) {
-	result, _ := runStateProbe(t, stateProbeAccount(),
+func TestProbeOpenAICodexStateOverloadedStreamIsDegraded(t *testing.T) {
+	minted := strings.Repeat("s", 780)
+	result, upstream := runStateProbe(t, stateProbeAccount(),
+		stateProbeReply{status: http.StatusOK, state: minted, body: strings.Replace(stateProbeFailedStream, "Our servers are currently overloaded.", "Our servers are currently overloaded. Please try again later.", 1)},
+	)
+	require.Equal(t, OpenAICodexStateDegraded, result.Verdict)
+	require.Empty(t, result.Failure)
+	require.Equal(t, 780, result.TicketLength)
+	require.Equal(t, http.StatusOK, result.MintStatus)
+	require.Zero(t, result.ContinueStatus)
+	require.False(t, result.NewTicket)
+	require.Contains(t, result.Reason, "降智")
+	require.Contains(t, result.Detail, "Please try again later")
+	require.Len(t, upstream.calls, 1)
+
+	continued, _ := runStateProbe(t, stateProbeAccount(),
 		stateProbeMint("ticket-1"),
 		stateProbeReply{status: http.StatusOK, state: "ticket-2", body: stateProbeFailedStream},
 	)
+	require.Equal(t, OpenAICodexStateDegraded, continued.Verdict)
+	require.Empty(t, continued.Failure)
+	require.Contains(t, continued.Detail, "overloaded")
+}
+
+func TestProbeOpenAICodexStateOtherStreamFailureStaysInconclusive(t *testing.T) {
+	body := "event: response.failed\n" +
+		`data: {"type":"response.failed","response":{"status":"failed","error":{"code":"usage_limit_reached","message":"quota"}}}` + "\n\n"
+	result, _ := runStateProbe(t, stateProbeAccount(),
+		stateProbeMint("ticket-1"),
+		stateProbeReply{status: http.StatusOK, body: body},
+	)
 	require.Equal(t, OpenAICodexStateInconclusive, result.Verdict)
 	require.Equal(t, OpenAICodexStateFailureStreamError, result.Failure)
-	require.False(t, result.NewTicket)
-	require.Contains(t, result.Detail, "overloaded")
+	require.Contains(t, result.Reason, "无法判断")
 }
 
 func TestProbeOpenAICodexStateNetworkError(t *testing.T) {

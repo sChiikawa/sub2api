@@ -130,7 +130,7 @@ func openAICodexStateStatusLabel(status int) string {
 }
 
 func openAICodexStateYesNo(r *OpenAICodexStateProbeResult) string {
-	if r.Verdict == OpenAICodexStateInconclusive {
+	if r.Verdict == OpenAICodexStateInconclusive || r.ContinueStatus <= 0 {
 		return "—"
 	}
 	if r.NewTicket {

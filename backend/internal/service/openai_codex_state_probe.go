@@ -52,7 +52,7 @@ const (
 )
 
 // OpenAICodexStateProbeLimitation 是探针判据的适用范围说明，展示结果时应一并给出。
-const OpenAICodexStateProbeLimitation = "判据只看门票头（x-codex-turn-state）：先裸发打一张票，再带这张票续接一发，上游回新门票即视作降智，不回视作满血。只发两句极短的请求、不跑整套题目；单次结果受当次上游波动影响，需结合多次趋势看。响应里回报的模型名（response.model）不作判据——降级到 luna 时它仍会回 astra。"
+const OpenAICodexStateProbeLimitation = "判据先看门票头（x-codex-turn-state）：先裸发打一张票，再带这张票续接一发，上游回新门票即视作降智，不回视作满血。打票或续接返回 HTTP 200 但回复流以服务器过载结束，也视作降智。额度用尽、断流和网络失败仍是无法判断。只发两句极短的请求、不跑整套题目；单次结果受当次上游波动影响，需结合多次趋势看。响应里回报的模型名（response.model）不作判据——降级到 luna 时它仍会回 astra。"
 
 var ErrOpenAICodexStateProbeBusy = infraerrors.Conflict("STATE_PROBE_BUSY", "该账号已有一次探针在进行中，请稍后再试")
 
@@ -86,9 +86,11 @@ type openAICodexStateShot struct {
 	state   string
 	cookies []string
 	model   string
-	// streamErr 非空表示 200 但回复流没有完整跑完（上游过载、额度用尽等流内失败）。
-	streamErr error
-	detail    string
+	// streamErr 非空表示 200 但回复流没有完整跑完。
+	// overloaded 是其中的流内过载（server_is_overloaded）：按降智，不按无法判断。
+	streamErr  error
+	overloaded bool
+	detail     string
 }
 
 // ProbeOpenAICodexState 用两发极小请求判断账号是否降智：
@@ -96,7 +98,9 @@ type openAICodexStateShot struct {
 //  2. 带上 S1 和这两枚 Cookie 续接一发：响应头回了与 S1 不同的新门票 → 降智；没回或回原票 → 满血。
 //
 // 只读：不写门票库、不改账号 Extra、不影响调度；走账号自己的代理，不占用打票节点池。
-// 两发必须都是 HTTP 200 且回复流完整结束才下结论，否则一律判「无法判断」，避免误报降智。
+// 两发必须都是 HTTP 200 且回复流完整结束，才能用「续接是否回新票」下结论。
+// 流内过载（HTTP 200 + server_is_overloaded）例外，直接判降智。
+// 其余没跑通的情况（额度、断流、网络）仍判「无法判断」，避免误报。
 // 返回值永不为 nil。model 为空时用 gpt-6-astra，并按账号模型映射转成上游模型名。
 func (s *OpenAIGatewayService) ProbeOpenAICodexState(ctx context.Context, account *Account, model string) *OpenAICodexStateProbeResult {
 	return s.probeOpenAICodexState(ctx, account, model, false)
@@ -291,7 +295,14 @@ func (r *OpenAICodexStateProbeResult) shotUsable(ctx context.Context, step strin
 	switch {
 	case shot.status == http.StatusOK:
 		if shot.streamErr != nil {
-			r.fail(OpenAICodexStateFailureStreamError, step+"返回 200 但回复流没有正常结束（上游过载或额度用尽等），本次无法判断", shot.detail)
+			if shot.overloaded {
+				r.Verdict = OpenAICodexStateDegraded
+				r.Failure = ""
+				r.Detail = shot.detail
+				r.Reason = step + "返回 200，但回复流以服务器过载结束。这种流内过载按降智处理。"
+				return false
+			}
+			r.fail(OpenAICodexStateFailureStreamError, step+"返回 200 但回复流没有正常结束（额度用尽或流中断等），本次无法判断", shot.detail)
 			return false
 		}
 		return true
@@ -439,8 +450,45 @@ func fireOpenAICodexPromptShotRequest(ctx context.Context, headers http.Header, 
 	out.model = openAICodexStateStreamModel(data)
 	if out.streamErr = validateCodexProbeResponse(data); out.streamErr != nil {
 		out.detail = openAICodexStateDetail(openAICodexStateStreamErrorPayload(data))
+		out.overloaded = openAICodexProbeOverloaded(data)
 	}
 	return out, nil
+}
+
+// openAICodexProbeOverloaded 识别 HTTP 200 流里的容量降载。
+// 只认错误码，或完整的过载原文，不把回复正文里偶然出现的 overloaded 当成降智。
+func openAICodexProbeOverloaded(data []byte) bool {
+	payload := openAICodexStateStreamErrorPayload(data)
+	if len(payload) == 0 {
+		return false
+	}
+	var body struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+		Response struct {
+			Error struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		} `json:"response"`
+	}
+	if json.Unmarshal(payload, &body) != nil {
+		return false
+	}
+	code := strings.ToLower(strings.TrimSpace(body.Error.Code))
+	message := strings.TrimSpace(body.Error.Message)
+	if code == "" {
+		code = strings.ToLower(strings.TrimSpace(body.Response.Error.Code))
+	}
+	if message == "" {
+		message = strings.TrimSpace(body.Response.Error.Message)
+	}
+	if code == "server_is_overloaded" || code == "slow_down" {
+		return true
+	}
+	return strings.HasPrefix(strings.ToLower(message), "our servers are currently overloaded")
 }
 
 // openAICodexStateRouteCookies 只留两枚负载均衡路由 Cookie；门票要搭配它们续接才有意义。
