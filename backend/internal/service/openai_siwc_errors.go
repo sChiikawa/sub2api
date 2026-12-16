@@ -1,15 +1,27 @@
 package service
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
 
 const siwcNotEligibleCode = "subscription_sharing_user_not_eligible"
+const siwcUsageLimitCode = "subscription_sharing_usage_limit_exceeded"
+const siwcUsageLimitMessage = "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead."
+
+// The error does not include a reset time. Five hours is the shortest ChatGPT
+// plan window, so the account stays out of scheduling instead of being retried
+// on the next request. An explicit reset in the body or Retry-After replaces it.
+const siwcUsageLimitFallbackCooldown = 5 * time.Hour
+const siwcUsageLimitMaxCooldown = 8 * 24 * time.Hour
 const siwcNotEligibleMessage = "ChatGPT plan usage is unavailable for the selected user, workspace, or policy. Review SIWC eligibility before trying again."
 
 // Only inspect known error objects, never arbitrary nested strings or echoed
@@ -58,4 +70,109 @@ func writeSIWCEligibilityRejection(c *gin.Context, account *Account, resp *http.
 		c.Data(http.StatusBadGateway, "application/json; charset=utf-8", body)
 	}
 	return errors.New("SIWC eligibility rejected: " + siwcNotEligibleCode)
+}
+
+type siwcUsageErrorObject struct {
+	Code            string          `json:"code"`
+	Type            string          `json:"type"`
+	Message         string          `json:"message"`
+	ResetsAt        json.RawMessage `json:"resets_at"`
+	ResetsInSeconds json.RawMessage `json:"resets_in_seconds"`
+	UpstreamError   struct {
+		Code string `json:"code"`
+		Type string `json:"type"`
+	} `json:"upstream_error"`
+}
+
+func siwcUsageNumber(raw json.RawMessage) float64 {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return 0
+	}
+	var number float64
+	if json.Unmarshal(raw, &number) == nil {
+		return number
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		if parsed, err := strconv.ParseFloat(strings.TrimSpace(text), 64); err == nil {
+			return parsed
+		}
+	}
+	return 0
+}
+
+func siwcUsageErrorObjects(body []byte) []siwcUsageErrorObject {
+	var payload struct {
+		Error    siwcUsageErrorObject `json:"error"`
+		Response struct {
+			Error siwcUsageErrorObject `json:"error"`
+		} `json:"response"`
+	}
+	if json.Unmarshal(body, &payload) != nil {
+		return nil
+	}
+	return []siwcUsageErrorObject{payload.Error, payload.Response.Error}
+}
+
+func siwcUsageErrorIsLimit(err siwcUsageErrorObject) bool {
+	for _, value := range []string{err.Code, err.Type, err.UpstreamError.Code, err.UpstreamError.Type} {
+		if strings.EqualFold(strings.TrimSpace(value), siwcUsageLimitCode) {
+			return true
+		}
+	}
+	return strings.TrimSpace(err.Message) == siwcUsageLimitMessage
+}
+
+// siwcSubscriptionUsageLimited reports the ChatGPT plan usage cap. It is not
+// the eligibility rejection: that one must not cool the account.
+func siwcSubscriptionUsageLimited(body []byte) bool {
+	for _, err := range siwcUsageErrorObjects(body) {
+		if siwcUsageErrorIsLimit(err) {
+			return true
+		}
+	}
+	return false
+}
+
+func siwcUsageLimitResetAt(headers http.Header, body []byte, now time.Time) time.Time {
+	within := func(reset time.Time) bool {
+		return reset.After(now.Add(time.Second)) && reset.Before(now.Add(siwcUsageLimitMaxCooldown))
+	}
+	for _, err := range siwcUsageErrorObjects(body) {
+		if !siwcUsageErrorIsLimit(err) {
+			continue
+		}
+		if resetsAt := siwcUsageNumber(err.ResetsAt); resetsAt > 0 && within(time.Unix(int64(resetsAt), 0)) {
+			return time.Unix(int64(resetsAt), 0)
+		}
+		if resetsIn := siwcUsageNumber(err.ResetsInSeconds); resetsIn > 0 && within(now.Add(time.Duration(resetsIn)*time.Second)) {
+			return now.Add(time.Duration(resetsIn) * time.Second)
+		}
+	}
+	if reset := parseRetryAfterResetTime(headers, now); reset != nil && within(*reset) {
+		return *reset
+	}
+	return now.Add(siwcUsageLimitFallbackCooldown)
+}
+
+// limitSIWCSubscriptionUsage parks the account until the usage window resets.
+// SIWC errors otherwise return before any rate-limit handling so they cannot
+// revoke the account's Codex credential; this cap still has to stop scheduling.
+func (s *RateLimitService) limitSIWCSubscriptionUsage(ctx context.Context, account *Account, headers http.Header, body []byte) {
+	if s == nil || s.accountRepo == nil || account == nil || account.ID <= 0 {
+		return
+	}
+	now := time.Now()
+	resetAt := siwcUsageLimitResetAt(headers, body, now)
+	if account.RateLimitResetAt != nil && account.RateLimitResetAt.After(resetAt) {
+		resetAt = *account.RateLimitResetAt
+	}
+	s.notifyAccountSchedulingBlocked(account, resetAt, "siwc_usage_limit")
+	if err := s.accountRepo.SetRateLimited(ctx, account.ID, resetAt); err != nil {
+		slog.Warn("siwc_usage_limit_set_failed", "account_id", account.ID, "error", err)
+		return
+	}
+	account.RateLimitResetAt = &resetAt
+	slog.Info("siwc_subscription_usage_limited", "account_id", account.ID, "reset_at", resetAt)
 }

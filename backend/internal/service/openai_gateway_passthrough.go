@@ -1827,6 +1827,10 @@ func openAIStreamFailedEventSemanticStatus(payload []byte, message string) int {
 		}
 	}
 	switch {
+	case siwcSubscriptionUsageLimited(payload):
+		// invalid_request_error would otherwise become a generic 502, which
+		// has no account side effect and does not switch accounts.
+		return http.StatusTooManyRequests
 	// Bare errors can precede a successful terminal. Only a terminal refusal
 	// with unambiguous quota evidence grants the quota failover behavior.
 	case isOpenAITerminalQuotaExhaustedResponse(payload):
@@ -2225,6 +2229,9 @@ func openAIStreamFailedEventRetryableOnSameAccount(account *Account, payload []b
 
 func openAIStreamFailedEventRetryableOnSameAccountWithHeaders(account *Account, headers http.Header, payload []byte, message string) bool {
 	if account == nil {
+		return false
+	}
+	if siwcSubscriptionUsageLimited(payload) {
 		return false
 	}
 	// 容量降载是请求级信号，不是账号级故障：短时过载先在同一账号上做有界重试；

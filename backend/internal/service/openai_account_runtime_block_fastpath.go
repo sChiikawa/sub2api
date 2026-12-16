@@ -48,7 +48,7 @@ func isOpenAIQuotaExhaustedResponse(body []byte) bool {
 	}
 	for _, path := range []string{"error.type", "error.code", "response.error.type", "response.error.code"} {
 		switch gjson.GetBytes(body, path).String() {
-		case "usage_limit_reached", "insufficient_quota", "quota_exceeded":
+		case "usage_limit_reached", "insufficient_quota", "quota_exceeded", siwcUsageLimitCode:
 			return true
 		}
 	}
@@ -63,7 +63,7 @@ func isOpenAITerminalQuotaExhaustedResponse(body []byte) bool {
 		return false
 	}
 	switch openAIStreamFailedEventErrorCode(body) {
-	case "usage_limit_reached", "insufficient_quota", "quota_exceeded":
+	case "usage_limit_reached", "insufficient_quota", "quota_exceeded", siwcUsageLimitCode:
 		return true
 	case "":
 		return isOpenAIQuotaExhaustedResponse(body)
@@ -133,6 +133,17 @@ func isOpenAIAccount(account *Account) bool {
 // handleOpenAIAccountUpstreamError expects canonicalModel to be the model used
 // for scheduling after applying account mapping exactly once.
 func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Context, account *Account, statusCode int, headers http.Header, responseBody []byte, canonicalModel ...string) (shouldDisable bool) {
+	// Usage-cap evidence is independent of the status we show downstream.
+	// A response.failed event is carried on HTTP 200 and was previously
+	// relabeled 502, which skipped every rate-limit path.
+	if account.IsSIWCEnabled() && siwcSubscriptionUsageLimited(responseBody) {
+		if s != nil && s.rateLimitService != nil {
+			stateCtx, cancel := openAIAccountStateContext(ctx)
+			defer cancel()
+			s.rateLimitService.limitSIWCSubscriptionUsage(stateCtx, account, headers, responseBody)
+		}
+		return false
+	}
 	if s != nil {
 		var disabledOn429 bool
 		ctx, disabledOn429 = s.rateLimitService.maybeDisableOpenAISchedulingOn429(ctx, account, statusCode, headers)

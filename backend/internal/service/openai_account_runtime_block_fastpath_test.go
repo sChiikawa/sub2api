@@ -871,3 +871,40 @@ func TestShouldStopOpenAIOAuth429Failover_TracksOneGrokFollowupAttempt(t *testin
 	require.False(t, svc.ShouldStopOpenAIOAuth429Failover(account, http.StatusTooManyRequests, 0, &state))
 	require.False(t, svc.ShouldStopOpenAIOAuth429Failover(apiKeyAccount, http.StatusTooManyRequests, 2, &state))
 }
+
+func TestSIWCSubscriptionUsageLimitRateLimitsAccount(t *testing.T) {
+	message := "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead."
+	body := []byte(`{"type":"response.failed","response":{"error":{"type":"invalid_request_error","code":"subscription_sharing_usage_limit_exceeded","message":"` + message + `"}}}`)
+	require.Equal(t, http.StatusTooManyRequests, openAIStreamFailureStatus(body, message))
+	require.True(t, openAIStreamFailedEventShouldFailover(body, message))
+	require.False(t, openAIStreamFailedEventRetryableOnSameAccount(&Account{ID: 7, Platform: PlatformOpenAI, Type: AccountTypeOAuth}, body, message))
+
+	repo := &oauth429RateLimitRepo{}
+	rateLimits := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
+	svc := &OpenAIGatewayService{rateLimitService: rateLimits}
+	rateLimits.SetAccountRuntimeBlocker(svc)
+	account := &Account{ID: 7, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Extra: map[string]any{OpenAISIWCEnabledKey: true}}
+
+	status, disabled := svc.handleOpenAIStreamTerminalAccountSideEffects(nil, account, body, message, nil)
+	require.Equal(t, http.StatusTooManyRequests, status)
+	require.False(t, disabled)
+	require.Equal(t, 1, repo.setRateLimitedCalls)
+	require.WithinDuration(t, time.Now().Add(siwcUsageLimitFallbackCooldown), repo.lastRateLimitedUntil, 2*time.Second)
+	require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
+	require.True(t, account.IsRateLimited())
+
+	// The downstream status is 502 when the event was relabeled; an explicit reset is kept.
+	wrapped := []byte(`{"error":{"type":"invalid_request_error","message":"` + message + `","resets_in_seconds":7200}}`)
+	account2 := &Account{ID: 9, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Extra: map[string]any{OpenAISIWCEnabledKey: true}}
+	require.False(t, svc.handleOpenAIAccountUpstreamError(context.Background(), account2, http.StatusBadGateway, nil, wrapped))
+	require.Equal(t, 2, repo.setRateLimitedCalls)
+	require.WithinDuration(t, time.Now().Add(2*time.Hour), repo.lastRateLimitedUntil, 2*time.Second)
+
+	eligibility := []byte(`{"error":{"code":"subscription_sharing_user_not_eligible","message":"User is not eligible for subscription sharing."}}`)
+	require.False(t, svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusForbidden, nil, eligibility))
+	require.Equal(t, 2, repo.setRateLimitedCalls)
+
+	plain := &Account{ID: 8, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
+	require.False(t, svc.handleOpenAIAccountUpstreamError(context.Background(), plain, http.StatusBadGateway, nil, wrapped))
+	require.Equal(t, 2, repo.setRateLimitedCalls)
+}
