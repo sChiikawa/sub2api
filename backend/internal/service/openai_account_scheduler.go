@@ -966,7 +966,12 @@ func (s *defaultOpenAIAccountScheduler) selectBySessionHash(
 		clearBinding()
 		return nil, false, nil
 	}
-	if !s.isAccountRequestCompatible(ctx, account, req) {
+	if compatible, reason := s.isAccountRequestCompatibleReason(ctx, account, req); !compatible {
+		// 质量冷却只禁这个模型。粘性绑定留着的话，下次请求还会先撞这个账号，
+		// 并发槽一满就在原账号上返回 429，不会换号。
+		if reason == "model_rate_limited" {
+			clearBinding()
+		}
 		return nil, false, nil
 	}
 	if !s.isAccountTransportCompatible(account, req.RequiredTransport, req.RequestedModel) {
@@ -2547,6 +2552,9 @@ func (s *defaultOpenAIAccountScheduler) isAccountRequestCompatibleReason(ctx con
 	}
 	if req.RequestedModel != "" && !account.IsModelAllowedInGroup(req.GroupID, req.RequestedModel) {
 		return false, "model_not_allowed_in_group"
+	}
+	if req.RequestedModel != "" && account.IsSchedulable() && !account.IsSchedulableForModelWithContext(ctx, req.RequestedModel) {
+		return false, "model_rate_limited"
 	}
 	if req.GroupID != nil && s != nil && s.service != nil &&
 		s.service.needsUpstreamChannelRestrictionCheck(ctx, req.GroupID) &&

@@ -379,6 +379,9 @@ func (s *OpenAIGatewayService) shouldRetryOpenAIOAuth429OnSameAccountWithRespons
 	if shouldDisable || statusCode != http.StatusTooManyRequests || !isOpenAIOAuthAccount(account) || account.IsShadow() {
 		return false
 	}
+	if openAIAccountConcurrencyLimited(responseBody) {
+		return false
+	}
 	disposition, _ := classifyOpenAIOAuth429(headers, responseBody)
 	if disposition != openAIOAuth429Transient {
 		return false

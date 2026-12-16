@@ -399,6 +399,18 @@ const OpenAIRequestBodyTooLargeClientMessage = "Request payload is too large"
 
 const openAIRequestBodyTooLargeReason = GatewayFailureReason("openai_request_body_too_large")
 
+// openAIAccountConcurrencyLimited is an account slot rejection, not a quota
+// window. Staying on the same account only repeats the 429.
+func openAIAccountConcurrencyLimited(body []byte) bool {
+	for _, path := range []string{"error.message", "response.error.message", "message"} {
+		msg := strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, path).String()))
+		if strings.Contains(msg, "concurrency limit exceeded for account") {
+			return true
+		}
+	}
+	return false
+}
+
 func isOpenAIRequestBodyTooLargeError(statusCode int, upstreamMsg string, upstreamBody []byte) bool {
 	return statusCode == http.StatusRequestEntityTooLarge && !isOpenAIContextWindowError(upstreamMsg, upstreamBody)
 }

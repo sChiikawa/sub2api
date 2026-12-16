@@ -2234,7 +2234,7 @@ func openAIStreamFailedEventRetryableOnSameAccount(account *Account, payload []b
 }
 
 func openAIStreamFailedEventRetryableOnSameAccountWithHeaders(account *Account, headers http.Header, payload []byte, message string) bool {
-	if account == nil {
+	if account == nil || openAIAccountConcurrencyLimited(payload) {
 		return false
 	}
 	if siwcSubscriptionUsageLimited(payload) {
