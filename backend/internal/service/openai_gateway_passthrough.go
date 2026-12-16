@@ -1122,6 +1122,7 @@ func (s *OpenAIGatewayService) handleFailoverErrorResponsePassthrough(
 	responseBody []byte,
 ) error {
 	if isSIWCEligibilityRejection(account, resp.StatusCode, responseBody) {
+		s.stopSIWCEligibilityScheduling(ctx, account)
 		return writeSIWCEligibilityRejection(c, account, resp)
 	}
 	body := s.redactAgentIdentitySensitiveBody(ctx, account, responseBody)
@@ -1175,6 +1176,7 @@ func (s *OpenAIGatewayService) handleErrorResponsePassthrough(
 	responseBody []byte,
 ) error {
 	if isSIWCEligibilityRejection(account, resp.StatusCode, responseBody) {
+		s.stopSIWCEligibilityScheduling(ctx, account)
 		return writeSIWCEligibilityRejection(c, account, resp)
 	}
 	MarkResponseCommitted(c)
@@ -2111,6 +2113,10 @@ func (s *OpenAIGatewayService) handleOpenAIStreamTerminalAccountSideEffects(
 func (s *OpenAIGatewayService) handleOpenAIStreamTerminalAccountSideEffectsWithContext(
 	ctx context.Context, account *Account, payload []byte, message string, headers http.Header, canonicalModel ...string,
 ) (int, bool) {
+	// A 403 inside an HTTP 200 stream does not reach the account-error handler.
+	if account.IsSIWCEnabled() && siwcUserNotEligible(payload) {
+		s.stopSIWCEligibilityScheduling(ctx, account)
+	}
 	statusCode := openAIStreamFailureStatus(payload, message)
 	if account != nil && account.IsGrok() {
 		if isGrokContentPolicyRejection(http.StatusForbidden, payload) {

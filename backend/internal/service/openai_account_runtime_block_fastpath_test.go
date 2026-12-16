@@ -20,6 +20,9 @@ type oauth429RateLimitRepo struct {
 	setModelRateLimitCalls    int
 	lastModelRateLimitKey     string
 	lastModelRateLimitedUntil time.Time
+	setSchedulableCalls       int
+	lastSchedulableID         int64
+	lastSchedulable           bool
 }
 
 func TestExplicitQuotaWithoutResetCoolsInsteadOfRetrying(t *testing.T) {
@@ -44,6 +47,13 @@ func TestExplicitQuotaWithoutResetCoolsInsteadOfRetrying(t *testing.T) {
 func (r *oauth429RateLimitRepo) SetRateLimited(_ context.Context, _ int64, until time.Time) error {
 	r.setRateLimitedCalls++
 	r.lastRateLimitedUntil = until
+	return nil
+}
+
+func (r *oauth429RateLimitRepo) SetSchedulable(_ context.Context, id int64, schedulable bool) error {
+	r.setSchedulableCalls++
+	r.lastSchedulableID = id
+	r.lastSchedulable = schedulable
 	return nil
 }
 
@@ -903,8 +913,24 @@ func TestSIWCSubscriptionUsageLimitRateLimitsAccount(t *testing.T) {
 	eligibility := []byte(`{"error":{"code":"subscription_sharing_user_not_eligible","message":"User is not eligible for subscription sharing."}}`)
 	require.False(t, svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusForbidden, nil, eligibility))
 	require.Equal(t, 2, repo.setRateLimitedCalls)
+	require.Equal(t, 1, repo.setSchedulableCalls)
+	require.Equal(t, account.ID, repo.lastSchedulableID)
+	require.False(t, repo.lastSchedulable)
+	require.False(t, account.Schedulable)
+
+	streamEligibility := []byte(`{"type":"response.failed","response":{"error":{"code":"subscription_sharing_user_not_eligible","type":"invalid_request_error","message":"User is not eligible for subscription sharing."}}}`)
+	account3 := &Account{ID: 11, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Schedulable: true, Extra: map[string]any{OpenAISIWCEnabledKey: true}}
+	_, disabled = svc.handleOpenAIStreamTerminalAccountSideEffects(nil, account3, streamEligibility, "User is not eligible for subscription sharing.", nil)
+	require.False(t, disabled)
+	require.Equal(t, 2, repo.setRateLimitedCalls)
+	require.Greater(t, repo.setSchedulableCalls, 1)
+	require.Equal(t, account3.ID, repo.lastSchedulableID)
+	require.False(t, account3.Schedulable)
 
 	plain := &Account{ID: 8, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
 	require.False(t, svc.handleOpenAIAccountUpstreamError(context.Background(), plain, http.StatusBadGateway, nil, wrapped))
 	require.Equal(t, 2, repo.setRateLimitedCalls)
+	schedulableCalls := repo.setSchedulableCalls
+	require.False(t, svc.handleOpenAIAccountUpstreamError(context.Background(), plain, http.StatusForbidden, nil, eligibility))
+	require.Equal(t, schedulableCalls, repo.setSchedulableCalls)
 }

@@ -124,8 +124,8 @@ func siwcUsageErrorIsLimit(err siwcUsageErrorObject) bool {
 	return strings.TrimSpace(err.Message) == siwcUsageLimitMessage
 }
 
-// siwcSubscriptionUsageLimited reports the ChatGPT plan usage cap. It is not
-// the eligibility rejection: that one must not cool the account.
+// siwcSubscriptionUsageLimited reports the ChatGPT plan usage cap.
+// Eligibility is not a window: it disables scheduling instead of cooling.
 func siwcSubscriptionUsageLimited(body []byte) bool {
 	for _, err := range siwcUsageErrorObjects(body) {
 		if siwcUsageErrorIsLimit(err) {
@@ -175,4 +175,49 @@ func (s *RateLimitService) limitSIWCSubscriptionUsage(ctx context.Context, accou
 	}
 	account.RateLimitResetAt = &resetAt
 	slog.Info("siwc_subscription_usage_limited", "account_id", account.ID, "reset_at", resetAt)
+}
+
+const siwcNotEligibleLegacyMessage = "User is not eligible for subscription sharing."
+
+// siwcUserNotEligible matches only the structured eligibility code, or the
+// legacy sentence when it is the whole error message. It does not scan
+// arbitrary text.
+func siwcUserNotEligible(body []byte) bool {
+	for _, err := range siwcUsageErrorObjects(body) {
+		for _, value := range []string{err.Code, err.Type, err.UpstreamError.Code, err.UpstreamError.Type} {
+			if strings.EqualFold(strings.TrimSpace(value), siwcNotEligibleCode) {
+				return true
+			}
+		}
+		if strings.EqualFold(strings.TrimSpace(err.Message), siwcNotEligibleLegacyMessage) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *OpenAIGatewayService) stopSIWCEligibilityScheduling(ctx context.Context, account *Account) {
+	if s == nil || s.rateLimitService == nil || !account.IsSIWCEnabled() {
+		return
+	}
+	stateCtx, cancel := openAIAccountStateContext(ctx)
+	defer cancel()
+	s.rateLimitService.disableSIWCScheduling(stateCtx, account)
+}
+
+// disableSIWCScheduling turns the account's scheduling switch off. The
+// restriction has no reset time, so a cooldown would schedule the account
+// again while ChatGPT plan usage is still unavailable. An administrator
+// re-enables scheduling. Codex credentials are left in place.
+func (s *RateLimitService) disableSIWCScheduling(ctx context.Context, account *Account) {
+	if s == nil || s.accountRepo == nil || account == nil || account.ID <= 0 {
+		return
+	}
+	if err := s.accountRepo.SetSchedulable(ctx, account.ID, false); err != nil {
+		slog.Warn("siwc_eligibility_disable_scheduling_failed", "account_id", account.ID, "error", err)
+		return
+	}
+	account.Schedulable = false
+	s.notifyAccountSchedulingBlocked(account, time.Time{}, "siwc_not_eligible")
+	slog.Info("siwc_eligibility_scheduling_disabled", "account_id", account.ID)
 }
