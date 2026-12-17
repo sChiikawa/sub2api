@@ -3196,12 +3196,9 @@ func withOpenAIWSTurnBillingGroup(ctx context.Context, turnKey *service.APIKey) 
 
 const openAIBusyAccountsKey = "openai_busy_accounts"
 
-// openAIBusyAccountMaxSwitches 限制单个请求因账号并发已满而跳过的账号数；
-// 每跳过一个都要重新选一次号，超过后直接返回并发已满。
-const openAIBusyAccountMaxSwitches = 3
-
 // openAIBusyAccounts 记录本请求仅因并发槽已满而跳过的账号。选号耗尽时把它们
 // 放回候选再选一轮：期间空出槽位就用，仍满则直接返回并发已满，不排队。
+// 不设跳过上限。分组里还有空槽账号时，不能在前几个满槽账号之后就回 429。
 type openAIBusyAccounts struct {
 	ids       map[int64]struct{}
 	exhausted bool
@@ -3226,7 +3223,7 @@ func openAIBusyAccountsFrom(c *gin.Context) *openAIBusyAccounts {
 
 // skip 返回 true 表示应换下一个账号；false 表示不再换号，调用方直接返回并发已满。
 func (b *openAIBusyAccounts) skip(accountID int64) bool {
-	if b == nil || b.exhausted || accountID <= 0 || len(b.ids) >= openAIBusyAccountMaxSwitches {
+	if b == nil || b.exhausted || accountID <= 0 {
 		return false
 	}
 	if _, seen := b.ids[accountID]; seen {
@@ -3409,8 +3406,8 @@ func (h *OpenAIGatewayHandler) acquireOpenAIAccountSlot(
 		c.Request = c.Request.WithContext(service.WithOpenAISameAccountRetry(c.Request.Context(), 0, nil))
 		return nil, openAISlotAcquireRetryOwnerBusy
 	}
-	// 账号并发已满：换下一个账号，不在满槽账号上排队。换号次数用完或全池都满时
-	// 直接返回并发已满。只有归属固定账号的请求和未开启换号的入口才排队。
+	// 账号并发已满：换下一个账号，不在满槽账号上排队。分组里还有没试过的账号就继续换。
+	// 只有这一轮已经跳过的账号再次满槽，或归属固定的请求，才返回并发已满。
 	if busy != nil && !selection.WaitPlan.Pinned {
 		if busy.skip(account.ID) {
 			return nil, openAISlotAcquireAccountBusy

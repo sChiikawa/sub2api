@@ -1608,7 +1608,9 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 			if loadInfo == nil {
 				loadInfo = &AccountLoadInfo{AccountID: acc.ID}
 			}
-			if loadInfo.LoadRate < 100 {
+			// 等待队列会把 LoadRate 顶到 100，但账号列表看的是当前槽位。
+			// 槽位还没满就要抢，不能因为有人在排队就把空号跳过。
+			if acc.Concurrency <= 0 || loadInfo.CurrentConcurrency < acc.Concurrency {
 				available = append(available, accountWithLoad{
 					account:  acc,
 					loadInfo: loadInfo,
@@ -1751,17 +1753,17 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 			}
 		}
 	} else {
-		if selection, attempted, selectErr := tryAcquireFromLoadMap(loadMap); selectErr != nil {
+		if selection, _, selectErr := tryAcquireFromLoadMap(loadMap); selectErr != nil {
 			return nil, selectErr
 		} else if selection != nil {
 			return selection, nil
-		} else if attempted {
-			if freshLoadMap, loadErr := s.concurrencyService.GetAccountsLoadBatchFresh(ctx, accountLoads); loadErr == nil {
-				if selection, _, selectErr := tryAcquireFromLoadMap(freshLoadMap); selectErr != nil {
-					return nil, selectErr
-				} else if selection != nil {
-					return selection, nil
-				}
+		} else if freshLoadMap, loadErr := s.concurrencyService.GetAccountsLoadBatchFresh(ctx, accountLoads); loadErr == nil {
+			// 缓存里的负载把所有账号都标成满槽时也要再读一次。空号只存在于过期快照里时，
+			// 不能直接落到排队计划。
+			if selection, _, selectErr := tryAcquireFromLoadMap(freshLoadMap); selectErr != nil {
+				return nil, selectErr
+			} else if selection != nil {
+				return selection, nil
 			}
 		}
 	}
