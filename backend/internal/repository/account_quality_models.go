@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -460,14 +461,24 @@ func applyQualityModelOutcome(ctx context.Context, tx *sql.Tx, plan *service.Sch
 		}
 	}
 	if outcome == "passed" && action == "recovery_started" && state.RecoveryTarget != nil {
-		if err := armNativeRecoveryRamp(ctx, tx, account.Extra, account.Concurrency, *state.RecoveryTarget); err != nil {
-			return "", err
+		rampErr := armNativeRecoveryRamp(ctx, tx, account.Extra, account.Concurrency, *state.RecoveryTarget)
+		if errors.Is(rampErr, errQualityRecoveryRampDisabled) {
+			// 没开 OAuth 并发升档时，探针通过仍要解除模型冷却，并把并发直接还原。
+			// 否则整笔事务回滚，页面只剩「动作执行失败」。
+			account.Concurrency = *state.RecoveryTarget
+			state.RecoveryTarget = nil
+			state.Action = ""
+			action = "restored"
+			rampErr = nil
+		}
+		if rampErr != nil {
+			return "", rampErr
 		}
 		updated, err = json.Marshal(account.Extra)
 		if err != nil {
 			return "", err
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE accounts SET extra=$2::jsonb,updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 microsecond') WHERE id=$1`, plan.AccountID, string(updated)); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE accounts SET extra=$2::jsonb,concurrency=$3,updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 microsecond') WHERE id=$1`, plan.AccountID, string(updated), account.Concurrency); err != nil {
 			return "", err
 		}
 	}
@@ -482,9 +493,13 @@ func applyQualityModelOutcome(ctx context.Context, tx *sql.Tx, plan *service.Sch
 	return action, err
 }
 
+var errQualityRecoveryRampDisabled = errors.New("oauth concurrency upgrades disabled")
+
 // armNativeRecoveryRamp persists the captured ceiling into the existing
 // auto-config JSON state. No schema change is needed and manual edits still
 // invalidate the state through RecordConcurrencyResult's current-value check.
+// A disabled upgrade setting returns errQualityRecoveryRampDisabled so the
+// caller can restore concurrency in this same transaction.
 func armNativeRecoveryRamp(ctx context.Context, tx *sql.Tx, extra map[string]any, current, target int) error {
 	if held, err := nativeRecoveryRampHeld(extra); err != nil || held {
 		return err
@@ -501,7 +516,7 @@ func armNativeRecoveryRamp(ctx context.Context, tx *sql.Tx, extra map[string]any
 		return fmt.Errorf("decode OAuth auto-config")
 	}
 	if !c.UpgradeEnabled {
-		return fmt.Errorf("quality recovery requires OAuth concurrency upgrades to be enabled")
+		return errQualityRecoveryRampDisabled
 	}
 	max := target
 	if c.MaxConcurrency < max {
