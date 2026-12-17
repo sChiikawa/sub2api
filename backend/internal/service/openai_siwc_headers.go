@@ -14,23 +14,28 @@ import (
 type siwcRequestIdentityKey struct{}
 type siwcRequestIdentity struct{ SessionID, RequestID string }
 
-func withSIWCRequestIdentity(req *http.Request, c *gin.Context, account *Account) *http.Request {
-	identity := siwcRequestIdentity{RequestID: uuid.NewString()}
-	if c != nil && c.Request != nil {
-		// Accept only one source. Conflicting aliases or duplicate headers cannot
-		// smuggle a second conversation identity through compatibility adapters.
-		var raw string
-		count := 0
-		for _, name := range []string{"Session-Id", "session_id"} {
-			for _, value := range c.Request.Header.Values(name) {
-				count++
-				raw = value
-			}
-		}
-		if count == 1 && validSIWCSessionHeader(raw) {
-			identity.SessionID = generateSessionUUID(isolateOpenAIUpstreamSessionID(getAPIKeyIDFromContext(c), account, raw))
+func siwcClientSessionSeed(c *gin.Context) string {
+	if c == nil || c.Request == nil {
+		return ""
+	}
+	// Accept only one source. Conflicting aliases or duplicate headers cannot
+	// smuggle a second conversation identity through compatibility adapters.
+	var raw string
+	count := 0
+	for _, name := range []string{"Session-Id", "session_id"} {
+		for _, value := range c.Request.Header.Values(name) {
+			count++
+			raw = value
 		}
 	}
+	if count == 1 && validSIWCSessionHeader(raw) {
+		return raw
+	}
+	return ""
+}
+
+func withSIWCRequestIdentity(req *http.Request, sessionID string) *http.Request {
+	identity := siwcRequestIdentity{RequestID: uuid.NewString(), SessionID: sessionID}
 	return req.WithContext(context.WithValue(req.Context(), siwcRequestIdentityKey{}, identity))
 }
 

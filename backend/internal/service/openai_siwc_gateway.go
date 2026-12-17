@@ -21,7 +21,9 @@ func normalizeSIWCBody(body []byte) ([]byte, error) {
 		return nil, infraerrors.BadRequest("OPENAI_SIWC_INVALID_REQUEST", "Invalid Responses request")
 	}
 	// This route has no server-side conversation storage or hosted tool_search.
-	for _, key := range []string{"background", "conversation", "previous_response_id", "max_output_tokens", "max_completion_tokens", "max_tool_calls", "metadata", "moderation", "multi_agent", "prompt", "prompt_cache_retention", "prompt_cache_options", "safety_identifier", "temperature", "top_logprobs", "top_p", "truncation", "user", "client_metadata"} {
+	// prompt_cache_key / prompt_cache_retention / prompt_cache_options stay:
+	// they are the official Responses prompt-cache identity, not stored state.
+	for _, key := range []string{"background", "conversation", "previous_response_id", "max_output_tokens", "max_completion_tokens", "max_tool_calls", "metadata", "moderation", "multi_agent", "prompt", "safety_identifier", "temperature", "top_logprobs", "top_p", "truncation", "user", "client_metadata"} {
 		delete(payload, key)
 	}
 	payload["store"] = false
@@ -126,12 +128,26 @@ func (s *OpenAIGatewayService) buildSIWCRequest(ctx context.Context, c *gin.Cont
 	if err != nil {
 		return nil, err
 	}
+	account := codexAccountIdentitySource(c, nil)
+	seed := siwcClientSessionSeed(c)
+	if seed == "" {
+		seed = strings.TrimSpace(gjson.GetBytes(normalized, "prompt_cache_key").String())
+	}
+	sessionID := ""
+	if seed != "" {
+		isolated := isolateOpenAIUpstreamSessionID(getAPIKeyIDFromContext(c), account, seed)
+		sessionID = generateSessionUUID(isolated)
+		normalized, err = sjson.SetBytes(normalized, "prompt_cache_key", isolated)
+		if err != nil {
+			return nil, err
+		}
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.openai.com/v1/responses", bytes.NewReader(normalized))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req = withSIWCRequestIdentity(req, c, codexAccountIdentitySource(c, nil))
+	req = withSIWCRequestIdentity(req, sessionID)
 	applySIWCRequestHeaders(req)
 	return req.WithContext(WithHTTPUpstreamProfile(req.Context(), HTTPUpstreamProfileOpenAI)), nil
 }
@@ -145,12 +161,6 @@ func (s *OpenAIGatewayService) forwardSIWC(ctx context.Context, c *gin.Context, 
 	upstream, err := sjson.SetBytes(body, "model", mapped)
 	if err != nil {
 		return nil, err
-	}
-	if cacheKey := gjson.GetBytes(upstream, "prompt_cache_key").String(); cacheKey != "" {
-		upstream, err = sjson.SetBytes(upstream, "prompt_cache_key", isolateOpenAIUpstreamSessionID(getAPIKeyIDFromContext(c), account, cacheKey))
-		if err != nil {
-			return nil, err
-		}
 	}
 	// Validate before acquiring tokens. Preserve the downstream stream preference;
 	// the shared parser converts the upstream SSE terminal response to JSON.
