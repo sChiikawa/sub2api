@@ -153,6 +153,45 @@ describe('AccountActionMenu — spark shadow 按钮可见性', () => {
     wrapper.unmount()
   })
 
+  it('质量冷却过了记录的重置时间后仍显示恢复状态', () => {
+    const account = makeAccount({
+      extra: {
+        model_rate_limits: {
+          'gpt-6.3-astra': {
+            rate_limited_at: '2020-01-01T00:00:00Z',
+            rate_limit_reset_at: '2020-01-01T01:00:00Z',
+            reason: 'quality_rule:7',
+          },
+        },
+      },
+    })
+    const wrapper = mount(AccountActionMenu, {
+      props: { show: true, account, anchorRect },
+      attachTo: document.body,
+    })
+    expect(getBodyText()).toContain('admin.accounts.recoverState')
+    wrapper.unmount()
+  })
+
+  it('已过期的普通模型限流不显示恢复状态', () => {
+    const account = makeAccount({
+      extra: {
+        model_rate_limits: {
+          'gpt-6.3-astra': {
+            rate_limited_at: '2020-01-01T00:00:00Z',
+            rate_limit_reset_at: '2020-01-01T01:00:00Z',
+          },
+        },
+      },
+    })
+    const wrapper = mount(AccountActionMenu, {
+      props: { show: true, account, anchorRect },
+      attachTo: document.body,
+    })
+    expect(getBodyText()).not.toContain('admin.accounts.recoverState')
+    wrapper.unmount()
+  })
+
   it('点击按钮触发 create-spark-shadow 事件并携带 account', async () => {
     const account = makeAccount({ platform: 'openai', type: 'oauth', parent_account_id: null })
     const wrapper = mount(AccountActionMenu, {

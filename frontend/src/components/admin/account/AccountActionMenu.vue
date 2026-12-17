@@ -114,16 +114,23 @@ const canDuplicate = computed(() => {
   if (!props.account || props.account.parent_account_id != null) return false
   return ['apikey', 'upstream', 'bedrock', 'service_account'].includes(props.account.type)
 })
+const qualityHoldReason = /^quality_rule:[1-9]\d*$/
+const modelLimitStillActive = (info: { rate_limit_reset_at?: string; reason?: string } | null | undefined, now: Date) => {
+  if (!info) return false
+  // 质量冷却过了记录中的下次检测时间后仍然拦截调度，菜单要一直提供手动解除。
+  if (qualityHoldReason.test(info.reason || '')) return true
+  return !!info.rate_limit_reset_at && new Date(info.rate_limit_reset_at) > now
+}
 const isRateLimited = computed(() => {
   if (props.account?.rate_limit_reset_at && new Date(props.account.rate_limit_reset_at) > new Date()) {
     return true
   }
   const modelLimits = (props.account?.extra as Record<string, unknown> | undefined)?.model_rate_limits as
-    | Record<string, { rate_limit_reset_at: string }>
+    | Record<string, { rate_limit_reset_at?: string; reason?: string }>
     | undefined
   if (modelLimits) {
     const now = new Date()
-    return Object.values(modelLimits).some(info => new Date(info.rate_limit_reset_at) > now)
+    return Object.values(modelLimits).some(info => modelLimitStillActive(info, now))
   }
   return false
 })
