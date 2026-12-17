@@ -576,7 +576,14 @@ func wrapUsageRecordTaskContext(parent context.Context, task service.UsageRecord
 	}
 	return func(ctx context.Context) {
 		defer done()
+		completed := false
+		defer func() {
+			if !completed {
+				service.TeamRequestFromContext(parent).Hold()
+			}
+		}()
 		task(usageRecordContext(parent, ctx))
+		completed = true
 	}, func() { service.TeamRequestFromContext(parent).Hold(); done() }
 }
 
@@ -846,6 +853,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	} else if changed {
 		body = cappedBody
 	}
+	c.Request = c.Request.WithContext(h.gatewayService.WithOpenAIMediaRequest(c.Request.Context(), body))
 	if next, err := h.gatewayService.BindOpenAIMediaFiles(c.Request.Context(), apiKey.UserID, body); err != nil {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Referenced media file unavailable")
 		return
@@ -3639,6 +3647,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	shadowSession := h.gatewayService.GenerateSessionHashWithFallback(c, firstMessage,
 		openAIWSIngressFallbackSessionSeed(subject.UserID, apiKey.ID, apiKey.GroupID))
 	ctx, firstMessage = h.gatewayService.RestoreOpenAIReadableShadow(ctx, c, firstMessage, shadowSession)
+	ctx = h.gatewayService.WithOpenAIMediaRequest(ctx, firstMessage)
 	ctx, err = h.gatewayService.BindOpenAIMediaFiles(ctx, apiKey.UserID, firstMessage)
 	if err != nil {
 		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "Referenced media file unavailable")
@@ -3907,6 +3916,11 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	}
 	defer inflightDone()
 	ctx = inflightCtx
+
+	// The Redis estimate above is connection-scoped. Each personal debit
+	// consumes its own SQL lease, including overlapping billing callbacks.
+	personalTurns := service.NewPersonalBillingTurns(ctx)
+	defer personalTurns.Close()
 
 	// A WebSocket may outlive a key's remaining spending window. Recheck
 	// after acquiring turn slots, including the first account-selection wait.
@@ -4549,6 +4563,11 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				return mapping.MappedModel, nil
 			},
 			BeforeTurn: func(turn int) error {
+				if turn > 1 {
+					if err := personalTurns.Begin(wsAttemptCtx, turn); err != nil {
+						return newOpenAIWSLocalAdmissionCloseError("Could not confirm request funding")
+					}
+				}
 				// turn==1 的会话屏蔽已由握手层检查覆盖；连接内 flag 只拦截后续 turn。
 				if cyberBlockedThisConn && !h.cyberPolicyLogOnly(c, apiKey) {
 					return newOpenAIWSLocalAdmissionCloseError(cyberSessionBlockedClientMsg)
@@ -4620,6 +4639,8 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				return checkSimpleModeTurnBilling(wsAttemptCtx)
 			},
 			AfterTurn: func(turn int, result *service.OpenAIForwardResult, turnErr error) {
+				chargeCtx, done := personalTurns.Take(ctx, turn)
+				defer done()
 				service.FinishOpenAIWSAudioTurn(audioCtx)
 				turnStart := getTurnStart(turn)
 				// Each ingress samples its own forward boundary. Callback cleanup is
@@ -4719,7 +4740,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					}
 					h.gatewayService.ObserveGroupAntiDistillationUsage(ctx, turnBillingAPIKey, account, result, turnStart, cyberBlockBody)
 				}
-				h.submitOpenAIUsageRecordTask(ctx, result, func(taskCtx context.Context) {
+				h.submitOpenAIUsageRecordTask(chargeCtx, result, func(taskCtx context.Context) {
 					if err := h.gatewayService.RecordUsage(taskCtx, &service.OpenAIRecordUsageInput{
 						Result:             result,
 						APIKey:             turnBillingAPIKey,
@@ -4766,8 +4787,14 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			// Carry that frame's timestamps into the new ingress attempt too.
 			hooks.InitialTurnStartedAt = firstTurnStartedAt
 			hooks.InitialFrameArrivedAt = firstFrameArrivedAt
+			// Passthrough may send the first frame without calling BeforeTurn.
+			if err := personalTurns.Begin(wsAttemptCtx, 1); err != nil {
+				closeOpenAIClientWS(wsConn, coderws.StatusTryAgainLater, "Could not confirm request funding")
+				return
+			}
 			initialDispatchStarted = true
 			err := h.gatewayService.ProxyResponsesWebSocketFromClient(wsAttemptCtx, c, wsConn, account, token, wsFirstMessage, hooks)
+			personalTurns.Close()
 			if err == nil {
 				reqLog.Info("openai.websocket_ingress_closed", zap.Int64("account_id", account.ID))
 				return
@@ -4842,6 +4869,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				ctx = service.WithAPIKeyQueueRequestPermissions(next, permissions)
 				ctx, _ = h.gatewayService.WithOpenAIRequestPricingContext(ctx, apiKey.GroupID)
 				ctx = service.WithOpenAIForwardModel(ctx, currentForwardModel, false)
+				ctx = h.gatewayService.WithOpenAIMediaRequest(ctx, clean)
 				ctx = service.ResetOpenAIWSReadableProviderSession(ctx, c)
 				c.Request = c.Request.WithContext(ctx)
 				if err := h.concurrencyHelper.RevalidateTurnAuth(ctx); err != nil {
@@ -5202,6 +5230,10 @@ func getContextInt64(c *gin.Context, key string) (int64, bool) {
 }
 
 func (h *OpenAIGatewayHandler) submitUsageRecordTask(parent context.Context, task service.UsageRecordTask) {
+	if service.TeamRequestFromContext(parent).Personal() {
+		h.submitMandatoryUsageRecordTask(parent, task)
+		return
+	}
 	if task == nil {
 		return
 	}
@@ -5303,6 +5335,11 @@ func (h *OpenAIGatewayHandler) handleFailoverExhausted(c *gin.Context, failoverE
 	}
 	if failoverErr.Reason == service.OpenAIAlphaSearchRejectedReason && !streamStarted {
 		h.gatewayService.WriteAlphaSearchResponse(c, failoverErr.StatusCode, failoverErr.ResponseHeaders, failoverErr.ResponseBody)
+		return
+	}
+	if failoverErr.Reason == service.OpenAIMediaUnsupportedReason {
+		service.SetOpsUpstreamError(c, failoverErr.StatusCode, failoverErr.ClientMessage, "")
+		h.handleStreamingAwareErrorWithCode(c, failoverErr.ClientStatusCode, "invalid_request_error", string(failoverErr.Reason), failoverErr.ClientMessage, streamStarted, false)
 		return
 	}
 	if failoverErr.Reason == service.OpenAIResponsesToolsUnsupportedReason {
@@ -5834,7 +5871,13 @@ func closeOpenAIWSFailoverExhausted(c *gin.Context, conn *coderws.Conn, failover
 		if reason := strings.TrimSpace(string(failoverErr.Reason)); reason != "" {
 			errorCode = reason
 		}
-		if failoverErr.Reason == service.OpenAIWSModelUnavailableReason {
+		if failoverErr.Reason == service.OpenAIMediaUnsupportedReason {
+			intendedStatus = failoverErr.ClientStatusCode
+			errorType = "invalid_request_error"
+			message = failoverErr.ClientMessage
+			closeStatus = coderws.StatusPolicyViolation
+			writeErrorFrame = true
+		} else if failoverErr.Reason == service.OpenAIWSModelUnavailableReason {
 			intendedStatus = failoverErr.StatusCode
 			errorType, errorCode = "invalid_request_error", "model_not_found"
 			message = "requested model is unavailable on eligible upstream accounts; reconnect with complete context"
