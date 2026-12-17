@@ -4,6 +4,8 @@
  * browser; use a new ID to announce the feature again in a later release.
  */
 export const NEW_FEATURE_NOTICES = {
+  codexVideoReadBridge: 'codex-video-read-bridge-v1',
+  codexVideoReadAudio: 'codex-video-read-audio-v1',
   usageDiscountPreview: 'usage-discount-preview-20261214',
  companyCollaboration: 'company-teams-subsites-20261211',
   teamWorkspace: 'team-workspace-20261216',
@@ -173,4 +175,5 @@ export const NEW_FEATURE_NOTICES = {
   nativeCNPlatforms: 'native-mimo-doubao-hunyuan-platforms-v1',
   openaiRelayIgnoreDefaultTier: 'openai-relay-ignore-default-tier-v1',
   openaiAutoResetWindows: 'openai-auto-reset-windows-v1',
+  catfkRecharge: 'native-catfk-recharge-v1',
 } as const
