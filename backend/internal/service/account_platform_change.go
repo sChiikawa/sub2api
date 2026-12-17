@@ -33,8 +33,10 @@ func AccountPlatformPortableExtra(extra map[string]any) map[string]any {
 			out[key] = value
 		}
 	}
-	if policy, ok := extra["model_whitelist_auto_sync"].(map[string]any); ok && policy["enabled"] == false {
-		out["model_whitelist_auto_sync"] = map[string]any{"enabled": false}
+	if policy, ok := extra["model_whitelist_auto_sync"].(map[string]any); ok {
+		if enabled, ok := policy["enabled"].(bool); ok {
+			out["model_whitelist_auto_sync"] = map[string]any{"enabled": enabled}
+		}
 	}
 	return out
 }

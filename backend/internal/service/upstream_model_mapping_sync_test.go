@@ -56,6 +56,7 @@ func (r *upstreamModelMappingRepoStub) UpdateUpstreamModelMappingIfUnchanged(_ c
 func modelMappingSyncFixture(status int, body string) (*AccountTestService, *upstreamModelMappingRepoStub, *httpUpstreamRecorder) {
 	account := &Account{
 		ID: 42, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
+		Extra: map[string]any{ModelWhitelistAutoSyncExtraKey: map[string]any{"enabled": true}},
 		Credentials: map[string]any{
 			"api_key": "test-key", "base_url": "https://provider.example/v1",
 			"model_mapping": map[string]any{"old": "old", "public-new": "new", "public-old": "old"},
@@ -237,7 +238,7 @@ func TestModelSyncCreateProtectsManualWhitelistAndHonorsOptIn(t *testing.T) {
 	optIn := map[string]any{ModelWhitelistAutoSyncExtraKey: map[string]any{"enabled": true}}
 	account.Extra = applyDefaultModelWhitelistAutoSyncOnCreate(AccountTypeAPIKey, credentials, optIn)
 	require.True(t, account.ModelWhitelistAutoSyncEnabled())
-	require.True(t, (&Account{}).ModelWhitelistAutoSyncEnabled())
+	require.False(t, (&Account{}).ModelWhitelistAutoSyncEnabled())
 	require.Error(t, ValidateModelWhitelistAutoSyncExtra(map[string]any{ModelWhitelistAutoSyncExtraKey: map[string]any{"enabled": "false"}}))
 }
 

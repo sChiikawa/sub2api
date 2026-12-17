@@ -25,7 +25,7 @@ func (r *accountRepository) ClaimAutomaticUpstreamModelSync(ctx context.Context,
 		SET extra = jsonb_set(COALESCE(extra, '{}'::jsonb), '{upstream_model_sync}',
 			jsonb_build_object('last_attempt_unix', $2::bigint, 'next_attempt_unix', $3::bigint), true)
 		WHERE id = $1 AND deleted_at IS NULL AND status = 'active' AND schedulable = TRUE
-			AND (NOT (COALESCE(extra, '{}'::jsonb) ? 'model_whitelist_auto_sync') OR extra->'model_whitelist_auto_sync'->'enabled' = 'true'::jsonb)
+			AND extra->'model_whitelist_auto_sync'->'enabled' = 'true'::jsonb
 			AND CASE WHEN jsonb_typeof(extra->'upstream_model_sync'->'next_attempt_unix') = 'number'
 				THEN (extra->'upstream_model_sync'->>'next_attempt_unix')::numeric
 				ELSE 0 END <= $2::bigint

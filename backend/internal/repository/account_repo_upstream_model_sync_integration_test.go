@@ -21,10 +21,17 @@ func TestAutomaticModelSyncClaimIsSharedAndSurvivesStaleAccountEdit(t *testing.T
 		Status: service.StatusActive, Schedulable: true,
 		Credentials: map[string]any{"api_key": "key-keep"},
 	})
-	stale, err := repo.GetByID(ctx, account.ID)
-	require.NoError(t, err)
 	now := time.Now().UTC().Truncate(time.Second)
 	claimed, err := repo.ClaimAutomaticUpstreamModelSync(ctx, account.ID, now, now.Add(5*time.Minute))
+	require.NoError(t, err)
+	require.False(t, claimed, "accounts without an explicit opt-in do not auto-sync")
+	_, err = tx.Client().Account.UpdateOneID(account.ID).SetExtra(map[string]any{
+		service.ModelWhitelistAutoSyncExtraKey: map[string]any{"enabled": true},
+	}).Save(ctx)
+	require.NoError(t, err)
+	stale, err := repo.GetByID(ctx, account.ID)
+	require.NoError(t, err)
+	claimed, err = repo.ClaimAutomaticUpstreamModelSync(ctx, account.ID, now, now.Add(5*time.Minute))
 	require.NoError(t, err)
 	require.True(t, claimed)
 	claimed, err = otherInstance.ClaimAutomaticUpstreamModelSync(ctx, account.ID, now.Add(time.Minute), now.Add(6*time.Minute))
@@ -32,7 +39,7 @@ func TestAutomaticModelSyncClaimIsSharedAndSurvivesStaleAccountEdit(t *testing.T
 	require.False(t, claimed, "a different application instance must observe the same attempt window")
 
 	stale.Name = "edited-after-attempt"
-	stale.Extra = map[string]any{"note": "from-stale-form", service.UpstreamModelSyncExtraKey: map[string]any{"next_attempt_unix": 0}}
+	stale.Extra = map[string]any{"note": "from-stale-form", service.UpstreamModelSyncExtraKey: map[string]any{"next_attempt_unix": 0}, service.ModelWhitelistAutoSyncExtraKey: map[string]any{"enabled": true}}
 	require.NoError(t, repo.Update(ctx, stale))
 	claimed, err = otherInstance.ClaimAutomaticUpstreamModelSync(ctx, account.ID, now.Add(2*time.Minute), now.Add(7*time.Minute))
 	require.NoError(t, err)

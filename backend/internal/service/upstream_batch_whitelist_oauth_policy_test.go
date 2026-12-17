@@ -84,7 +84,7 @@ func newBatchWhitelistOAuthFixture(t *testing.T, platform, state string) *batchW
 	account.Credentials["refresh_token"] = "synthetic-refresh-token"
 	account.Credentials["expires_at"] = time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
 	account.Credentials["tier_id"] = "synthetic-existing-tier"
-	account.Extra = map[string]any{"keep": "unchanged"}
+	account.Extra = map[string]any{"keep": "unchanged", ModelWhitelistAutoSyncExtraKey: map[string]any{"enabled": true}}
 	cooldownUntil := time.Now().Add(2 * time.Minute)
 	account.TempUnschedulableUntil = &cooldownUntil
 	account.TempUnschedulableReason = "synthetic-existing-cooldown"

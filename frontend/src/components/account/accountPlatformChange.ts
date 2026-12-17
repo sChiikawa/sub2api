@@ -7,8 +7,9 @@ export function platformAccountDraft(source: Account, platform: string, availabl
     : ['api_key', 'base_url', 'model_mapping', 'model_mapping_mode']
   const credentials = Object.fromEntries(Object.entries(source.credentials ?? {}).filter(([key]) => credentialKeys.includes(key)))
   const extra = Object.fromEntries(Object.entries(source.extra ?? {}).filter(([key]) => key.startsWith('quota_') || key === 'cost_multiplier' || key === 'cost_multiplier_auto_sync' || key === 'token_procurement_basis' || key === 'image_purchase_prices'))
-  if ((source.extra?.model_whitelist_auto_sync as { enabled?: boolean } | undefined)?.enabled === false) {
-    extra.model_whitelist_auto_sync = { enabled: false }
+  const modelSync = source.extra?.model_whitelist_auto_sync as { enabled?: boolean } | undefined
+  if (typeof modelSync?.enabled === 'boolean') {
+    extra.model_whitelist_auto_sync = { enabled: modelSync.enabled }
   }
   const groups = [...new Map([...availableGroups, ...(source.groups ?? [])].map(group => [group.id, group])).values()]
     .filter(group => group.platform === platform || group.platform === 'composite')

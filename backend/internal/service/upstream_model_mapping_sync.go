@@ -277,15 +277,15 @@ func reconciledUpstreamModelMapping(existing map[string]string, models []string)
 	return result
 }
 
-// Existing accounts retain the automatic refresh default. An explicit object
-// must opt in; malformed imported configuration therefore fails closed.
+// Automatic whitelist refresh is opt-in. A missing setting stays off so an
+// unsaved or hand-maintained whitelist is not replaced by an upstream catalog.
 func (a *Account) ModelWhitelistAutoSyncEnabled() bool {
-	if a == nil {
+	if a == nil || a.Extra == nil {
 		return false
 	}
 	raw, exists := a.Extra[ModelWhitelistAutoSyncExtraKey]
 	if !exists {
-		return true
+		return false
 	}
 	config, ok := raw.(map[string]any)
 	enabled, _ := config["enabled"].(bool)

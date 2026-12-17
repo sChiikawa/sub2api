@@ -5425,7 +5425,7 @@ function readImagePrices(extra: Record<string, unknown> | undefined | null) {
 const imagePurchasePrices = ref(readImagePrices(undefined))
 const costMultiplier = ref(DEFAULT_ACCOUNT_COST_MULTIPLIER)
 const costMultiplierAutoSync = ref(true)
-const modelWhitelistAutoSync = ref(true)
+const modelWhitelistAutoSync = ref(false)
 
 const form = reactive({
   name: '',
@@ -5579,7 +5579,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   probePenaltyMinimum.value = penalty?.minimum_charge ?? 0.001
   imagePurchasePrices.value = readImagePrices(newAccount.extra)
   costMultiplier.value = readAccountCostMultiplier(newAccount.extra)
-  modelWhitelistAutoSync.value = newAccount.extra?.model_whitelist_auto_sync == null || newAccount.extra.model_whitelist_auto_sync.enabled === true
+  modelWhitelistAutoSync.value = newAccount.extra?.model_whitelist_auto_sync?.enabled === true
   costMultiplierAutoSync.value = newAccount.extra?.cost_multiplier_auto_sync !== false
   form.rate_multiplier = newAccount.rate_multiplier ?? 1
   form.group_rate_multiplier = newAccount.group_rate_multiplier ?? 1
@@ -7962,7 +7962,7 @@ const handleSubmit = async () => {
     } else {
       delete costExtra.domestic_route_auto_schedule
     }
-    const originalModelSync = editingAccount.value.extra?.model_whitelist_auto_sync == null || editingAccount.value.extra.model_whitelist_auto_sync.enabled === true
+    const originalModelSync = editingAccount.value.extra?.model_whitelist_auto_sync?.enabled === true
     if (modelWhitelistAutoSync.value !== originalModelSync || (platformChanged.value && !modelWhitelistAutoSync.value)) {
       costExtra.model_whitelist_auto_sync = { enabled: modelWhitelistAutoSync.value }
     } else {

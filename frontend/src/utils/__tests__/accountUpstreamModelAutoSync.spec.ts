@@ -9,14 +9,16 @@ import {
 
 const account = (id: number, patch: Partial<Account> = {}): Account => ({
   id, platform: 'openai', type: 'apikey', status: 'active', schedulable: true,
-  credentials: {}, ...patch
+  credentials: {}, extra: { model_whitelist_auto_sync: { enabled: true } }, ...patch
 } as Account)
 
 const changed = { models: ['new-model'], applied: true, changed: true }
 
 describe('automatic upstream model discovery', () => {
   it('only queues account types that can discover and safely apply an upstream catalog', () => {
-    expect(supportsAutomaticUpstreamModelSync(account(1))).toBe(true)
+    expect(supportsAutomaticUpstreamModelSync(account(1, { extra: undefined }))).toBe(false)
+    expect(supportsAutomaticUpstreamModelSync(account(1))).toBe(false)
+    expect(supportsAutomaticUpstreamModelSync(account(1, { extra: { model_whitelist_auto_sync: { enabled: true } } }))).toBe(true)
     for (const patch of [
       { extra: { model_whitelist_auto_sync: { enabled: false } } },
       { status: 'inactive' }, { schedulable: false }, { parent_account_id: 9 },
@@ -29,9 +31,9 @@ describe('automatic upstream model discovery', () => {
       expect(supportsAutomaticUpstreamModelSync(account(1, patch))).toBe(false)
     }
     for (const patch of [
-      { platform: 'antigravity', type: 'oauth' },
-      { platform: 'anthropic', type: 'setup-token' },
-      { platform: 'gemini', type: 'service_account' }
+      { platform: 'antigravity', type: 'oauth', extra: { model_whitelist_auto_sync: { enabled: true } } },
+      { platform: 'anthropic', type: 'setup-token', extra: { model_whitelist_auto_sync: { enabled: true } } },
+      { platform: 'gemini', type: 'service_account', extra: { model_whitelist_auto_sync: { enabled: true } } }
     ] as Partial<Account>[]) {
       expect(supportsAutomaticUpstreamModelSync(account(1, patch))).toBe(true)
     }
