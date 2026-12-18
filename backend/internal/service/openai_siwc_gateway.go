@@ -51,6 +51,12 @@ func normalizeSIWCBody(body []byte) ([]byte, error) {
 					}
 					continue
 				}
+				if item["type"] == "agent_message" {
+					if converted := siwcMessageFromAgentMessage(item); converted != nil {
+						kept = append(kept, converted)
+					}
+					continue
+				}
 				if item["role"] == "system" {
 					item["role"] = "developer"
 				}
@@ -105,6 +111,55 @@ func normalizeSIWCBody(body []byte) ([]byte, error) {
 		payload["tools"] = grouped
 	}
 	return json.Marshal(payload)
+}
+
+// SIWC rejects agent_message. Codex uses that item to pass a task between
+// agents; the readable text, images and files are rewritten as a user message.
+func siwcMessageFromAgentMessage(item map[string]any) map[string]any {
+	content := siwcAgentMessageContent(item["content"])
+	if len(content) == 0 {
+		return nil
+	}
+	return map[string]any{"type": "message", "role": "user", "content": content}
+}
+
+func siwcAgentMessageContent(raw any) []any {
+	switch value := raw.(type) {
+	case string:
+		if strings.TrimSpace(value) == "" {
+			return nil
+		}
+		return []any{map[string]any{"type": "input_text", "text": value}}
+	case []any:
+		kept := make([]any, 0, len(value))
+		for _, part := range value {
+			entry, ok := part.(map[string]any)
+			if !ok {
+				continue
+			}
+			switch entry["type"] {
+			case "input_text", "text", "output_text":
+				text, _ := entry["text"].(string)
+				if strings.TrimSpace(text) == "" {
+					continue
+				}
+				kept = append(kept, map[string]any{"type": "input_text", "text": text})
+			case "encrypted_content":
+				// Custom providers store the task body here in plaintext. SIWC
+				// cannot decrypt Codex ciphertext, but a text part is accepted.
+				text, _ := entry["encrypted_content"].(string)
+				if strings.TrimSpace(text) == "" {
+					continue
+				}
+				kept = append(kept, map[string]any{"type": "input_text", "text": text})
+			case "input_image", "input_file":
+				kept = append(kept, entry)
+			}
+		}
+		return kept
+	default:
+		return nil
+	}
 }
 
 // The Responses API rejects a namespace that has no description
