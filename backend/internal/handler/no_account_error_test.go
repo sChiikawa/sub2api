@@ -77,6 +77,38 @@ func TestClassifySelectionFailureError_RateLimitedPool(t *testing.T) {
 	require.Equal(t, fallback, classifySelectionFailureError(fmt.Errorf("no available accounts"), fallback))
 }
 
+func TestClassifySelectionFailureError_PartialRateLimitDoesNotClaimAllLimited(t *testing.T) {
+	fallback := noAccountErrorClassification{Status: http.StatusServiceUnavailable, ErrType: "api_error", Message: "Service temporarily unavailable"}
+
+	for _, msg := range []string{
+		"no available OpenAI accounts supporting model: m (pool=8, filtered: model_rate_limited=1, selection_order_exhausted)",
+		"no available OpenAI accounts supporting model: m (pool=8, filtered: model_rate_limited=1 runtime_blocked=2, selection_order_exhausted)",
+		"no available OpenAI accounts supporting model: m (pool=4, filtered: excel_bps_rate_limited=2 not_schedulable=2)",
+		"no available OpenAI accounts supporting model: m (pool=4, filtered: image_model_rate_limited=1 not_schedulable=3)",
+		"no available accounts supporting model: m (total=8 eligible=0 model_rate_limited=1 unschedulable=2)",
+	} {
+		got := classifySelectionFailureError(fmt.Errorf("%s", msg), fallback)
+		require.Equal(t, fallback, got, "msg=%s", msg)
+	}
+}
+
+func TestClassifySelectionFailureError_UnanimousAmongCapableStillRateLimited(t *testing.T) {
+	fallback := noAccountErrorClassification{Status: http.StatusServiceUnavailable, ErrType: "api_error", Message: "Service temporarily unavailable"}
+
+	got := classifySelectionFailureError(
+		fmt.Errorf("no available OpenAI accounts supporting model: m (pool=9, filtered: model_not_supported=8 model_rate_limited=1)"),
+		fallback,
+	)
+	require.Equal(t, http.StatusTooManyRequests, got.Status)
+	require.Equal(t, "rate_limit_error", got.ErrType)
+
+	got = classifySelectionFailureError(
+		fmt.Errorf("no available OpenAI accounts supporting model: m (pool=3, filtered: model_rate_limited=3)"),
+		fallback,
+	)
+	require.Equal(t, http.StatusTooManyRequests, got.Status)
+}
+
 func TestClassifyNoAccountError_NilAPIKey_Falls503(t *testing.T) {
 	c := newTestGinContextWithRequest()
 	fd := &fakeDiagnoser{resp: service.ModelAvailabilityDiagnosis{HasAccountsInPool: true, HasModelSupport: false}}
@@ -481,7 +513,7 @@ func TestClassifySelectionFailureError_NewReasonBreakdownStillUpgrades(t *testin
 
 	got := classifySelectionFailureError(
 		fmt.Errorf("no available accounts supporting model: gpt-5.6-sol "+
-			"(total=37 eligible=0 excluded=0 unschedulable=0 platform_filtered=0 model_unsupported=0 "+
+			"(total=36 eligible=0 excluded=0 unschedulable=0 platform_filtered=0 model_unsupported=0 "+
 			"model_rate_limited=36 model_rate_limited_reasons=other:2,upstream_404_model_not_found:34 profit_threshold=0 "+
 			"profit_invalid_account_rate=0)"),
 		fallback,

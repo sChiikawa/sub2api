@@ -47,7 +47,38 @@ type noAccountErrorClassification struct {
 
 var selectionImagePoolPattern = regexp.MustCompile(`\bpool=(\d+), filtered:.*\bimage_model_(not_supported|not_authorized|rate_limited)=(\d+)(?:\s|\)|$)`)
 
-var selectionModelRateLimitedPattern = regexp.MustCompile(`(?:model_rate_limited|rate_limited)=(\d+)`)
+// Match only the aggregate model_rate_limited counter. A bare "rate_limited="
+// alternative previously false-matched excel_bps_rate_limited and similar keys.
+var selectionModelRateLimitedPattern = regexp.MustCompile(`(?:^|[^a-z0-9_])model_rate_limited=(\d+)`)
+
+var selectionPoolFilteredPattern = regexp.MustCompile(`\bpool=(\d+),\s*filtered:([^)]*)`)
+
+var selectionLegacyTotalPattern = regexp.MustCompile(`(?:^|[\s(])total=(\d+)\b`)
+
+var selectionFilterReasonCountPattern = regexp.MustCompile(`\b([a-z0-9_]+)=(\d+)`)
+
+// selectionIncapableFilterReasons are exclusions that mean the account cannot
+// serve this request even with a clear cooldown. When every remaining account is
+// model_rate_limited, the client-facing "all available accounts are rate-limited"
+// verdict is still accurate.
+var selectionIncapableFilterReasons = map[string]struct{}{
+	"model_not_supported":                {},
+	"model_unsupported":                  {},
+	"model_not_allowed_in_group":         {},
+	"model_not_selected_for_pelican":     {},
+	"platform_mismatch":                  {},
+	"platform_filtered":                  {},
+	"account_model_not_owned":            {},
+	"channel_upstream_restricted":        {},
+	"capability_mismatch":                {},
+	"readable_rebuild_route_unsupported": {},
+	"excel_bps_model_not_allowed":        {},
+	"image_model_not_supported":          {},
+	"image_model_not_authorized":         {},
+	"group_membership_changed":           {},
+	"account_nil":                        {},
+	"privacy_not_set":                    {},
+}
 
 // classifySelectionFailureError preserves the scheduler's compact reason when
 // every model-capable account is temporarily rate limited.
@@ -110,12 +141,20 @@ func classifySelectionFailureError(err error, fallback noAccountErrorClassificat
 			return fallback
 		}
 	}
-	match := selectionModelRateLimitedPattern.FindStringSubmatch(strings.ToLower(err.Error()))
+	msg := strings.ToLower(err.Error())
+	match := selectionModelRateLimitedPattern.FindStringSubmatch(msg)
 	if len(match) != 2 {
 		return fallback
 	}
 	count, parseErr := strconv.Atoi(match[1])
 	if parseErr != nil || count <= 0 {
+		return fallback
+	}
+	// A partial cooldown must not become "all available accounts are rate-limited".
+	// That message previously fired whenever any model_rate_limited count was
+	// present, including selection_order_exhausted failures where healthy peers
+	// still existed but lost the Top-K / concurrency race.
+	if !selectionFailureIsUnanimousModelRateLimit(msg, count) {
 		return fallback
 	}
 	return noAccountErrorClassification{
@@ -124,6 +163,77 @@ func classifySelectionFailureError(err error, fallback noAccountErrorClassificat
 		Message:           "All available accounts are currently rate-limited. Please retry later.",
 		RetryAfterSeconds: fallback.RetryAfterSeconds,
 	}
+}
+
+// selectionFailureIsUnanimousModelRateLimit reports whether every account that
+// could serve the request is under a model-level cooldown. Permanent capability
+// mismatches are ignored; any other temporary exclusion keeps the generic 503.
+func selectionFailureIsUnanimousModelRateLimit(msg string, rateLimited int) bool {
+	if rateLimited <= 0 {
+		return false
+	}
+	if match := selectionPoolFilteredPattern.FindStringSubmatch(msg); len(match) == 3 {
+		pool, err := strconv.Atoi(match[1])
+		if err != nil || pool <= 0 {
+			return false
+		}
+		if rateLimited >= pool {
+			return true
+		}
+		incapable := 0
+		otherTemporary := 0
+		for reason, count := range parseSelectionFilterReasonCounts(match[2]) {
+			if reason == "model_rate_limited" || count <= 0 {
+				continue
+			}
+			if _, ok := selectionIncapableFilterReasons[reason]; ok {
+				incapable += count
+				continue
+			}
+			otherTemporary += count
+		}
+		return otherTemporary == 0 && rateLimited+incapable >= pool
+	}
+	if match := selectionLegacyTotalPattern.FindStringSubmatch(msg); len(match) == 2 {
+		total, err := strconv.Atoi(match[1])
+		if err != nil || total <= 0 {
+			return false
+		}
+		if rateLimited >= total {
+			return true
+		}
+		counts := parseSelectionFilterReasonCounts(msg)
+		incapable := counts["model_unsupported"] + counts["platform_filtered"]
+		otherTemporary := 0
+		for reason, count := range counts {
+			switch reason {
+			case "total", "eligible", "model_rate_limited", "model_unsupported", "platform_filtered":
+				continue
+			default:
+				if strings.HasPrefix(reason, "model_rate_limited_") {
+					continue
+				}
+				otherTemporary += count
+			}
+		}
+		return otherTemporary == 0 && rateLimited+incapable >= total
+	}
+	return false
+}
+
+func parseSelectionFilterReasonCounts(filtered string) map[string]int {
+	counts := make(map[string]int)
+	for _, match := range selectionFilterReasonCountPattern.FindAllStringSubmatch(filtered, -1) {
+		if len(match) != 3 {
+			continue
+		}
+		count, err := strconv.Atoi(match[2])
+		if err != nil || count <= 0 {
+			continue
+		}
+		counts[match[1]] += count
+	}
+	return counts
 }
 
 // classifyNoAccountError decides between 404 model_not_found and 503

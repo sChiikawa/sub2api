@@ -15,8 +15,20 @@ func (s *defaultOpenAIAccountScheduler) tryAcquireOpenAIAccountsBeyondTopK(
 	plan openAIAccountLoadPlan,
 	budget *openAISelectionProbeBudget,
 ) (*AccountSelectionResult, bool, error) {
-	if plan.includeOverflowFallback || len(plan.selectionOrder) == 0 {
+	overflow := openAIOverflowCandidates(plan)
+	if len(overflow) == 0 {
 		return nil, false, nil
+	}
+	// Same probe and DB-recheck ceiling as a cost-expanded Top-K.
+	budget.enableLimit()
+	return s.tryAcquireOpenAISelectionOrderWithBudget(ctx, req, overflow, budget)
+}
+
+// openAIOverflowCandidates returns scored peers that Top-K left out, best first.
+// Plans that already expanded selectionOrder with overflow yield nil.
+func openAIOverflowCandidates(plan openAIAccountLoadPlan) []openAIAccountCandidateScore {
+	if plan.includeOverflowFallback || len(plan.selectionOrder) == 0 {
+		return nil
 	}
 	ordered := make(map[int64]struct{}, len(plan.selectionOrder))
 	for _, candidate := range plan.selectionOrder {
@@ -34,12 +46,23 @@ func (s *defaultOpenAIAccountScheduler) tryAcquireOpenAIAccountsBeyondTopK(
 		}
 	}
 	if len(overflow) == 0 {
-		return nil, false, nil
+		return nil
 	}
 	sort.SliceStable(overflow, func(i, j int) bool {
 		return isOpenAIAccountCandidateBetter(overflow[i], overflow[j])
 	})
-	// Same probe and DB-recheck ceiling as a cost-expanded Top-K.
-	budget.enableLimit()
-	return s.tryAcquireOpenAISelectionOrderWithBudget(ctx, req, overflow, budget)
+	return overflow
+}
+
+// openAIWaitOrderWithOverflow keeps Top-K first, then appends overflow peers so
+// WaitPlan fallback can still land on an eligible account outside Top-K.
+func openAIWaitOrderWithOverflow(plan openAIAccountLoadPlan) []openAIAccountCandidateScore {
+	overflow := openAIOverflowCandidates(plan)
+	if len(overflow) == 0 {
+		return nil
+	}
+	waitOrder := make([]openAIAccountCandidateScore, 0, len(plan.selectionOrder)+len(overflow))
+	waitOrder = append(waitOrder, plan.selectionOrder...)
+	waitOrder = append(waitOrder, overflow...)
+	return waitOrder
 }

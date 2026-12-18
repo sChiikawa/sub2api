@@ -164,8 +164,13 @@ type openAIAccountLoadPlan struct {
 }
 
 type openAIAccountLoadSelectionAttempt struct {
-	result              *AccountSelectionResult
-	selectionOrder      []openAIAccountCandidateScore
+	result         *AccountSelectionResult
+	selectionOrder []openAIAccountCandidateScore
+	// waitOrder is the ordered account list used when falling back to a WaitPlan.
+	// It starts with selectionOrder (Top-K) and, when Top-K left scored peers out,
+	// appends those overflow accounts so a saturated Top-K wait queue cannot hide
+	// an otherwise eligible account. Nil/empty means "use selectionOrder".
+	waitOrder           []openAIAccountCandidateScore
 	candidateCount      int
 	topK                int
 	loadSkew            float64
@@ -2094,6 +2099,9 @@ func (s *defaultOpenAIAccountScheduler) loadOpenAIEligibleAccounts(ctx context.C
 		}
 		if compatible, reason := s.isAccountRequestCompatibleReason(ctx, account, req); !compatible {
 			filterStats.exclude(reason)
+			if reason == "model_rate_limited" {
+				filterStats.excludeModelRateLimited(ctx, account, req.RequestedModel)
+			}
 			continue
 		}
 		if !s.isAccountTransportCompatible(account, req.RequiredTransport, req.RequestedModel) {
@@ -2337,6 +2345,12 @@ func (s *defaultOpenAIAccountScheduler) trySelectByLoadBalancePool(
 	beyond, beyondCompactBlocked, beyondErr := s.tryAcquireOpenAIAccountsBeyondTopK(ctx, req, plan, budget)
 	attempt.compactBlocked = attempt.compactBlocked || beyondCompactBlocked
 	attempt.result, attempt.err = beyond, beyondErr
+	if attempt.result == nil && attempt.err == nil {
+		// Immediate acquire already tried overflow. Keep those accounts on the
+		// wait path so Top-K queue saturation cannot report "no available
+		// accounts" while a scored peer still has wait capacity.
+		attempt.waitOrder = openAIWaitOrderWithOverflow(plan)
+	}
 	return attempt
 }
 
@@ -2383,8 +2397,12 @@ func (s *defaultOpenAIAccountScheduler) finishLoadBalanceSelectionFallback(
 	candidateCount := attempt.candidateCount
 	topK := attempt.topK
 	loadSkew := attempt.loadSkew
+	waitOrder := attempt.waitOrder
+	if len(waitOrder) == 0 {
+		waitOrder = attempt.selectionOrder
+	}
 
-	if len(attempt.selectionOrder) == 0 {
+	if len(waitOrder) == 0 {
 		return nil, candidateCount, topK, loadSkew, budget.selectionExhaustedError(noAvailableOpenAISelectionError(req.RequestedModel, attempt.compactBlocked, filterStats.summary("selection_order_empty")))
 	}
 
@@ -2404,7 +2422,7 @@ func (s *defaultOpenAIAccountScheduler) finishLoadBalanceSelectionFallback(
 	for pass := 0; pass < passes; pass++ {
 		wantAttempted := pass == 1 || pass == 3
 		wantKnownFull := pass >= 2
-		for _, candidate := range attempt.selectionOrder {
+		for _, candidate := range waitOrder {
 			if candidate.account == nil {
 				continue
 			}
