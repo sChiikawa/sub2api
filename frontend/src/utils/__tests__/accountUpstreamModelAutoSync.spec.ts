@@ -17,8 +17,8 @@ const changed = { models: ['new-model'], applied: true, changed: true }
 describe('automatic upstream model discovery', () => {
   it('only queues account types that can discover and safely apply an upstream catalog', () => {
     expect(supportsAutomaticUpstreamModelSync(account(1, { extra: undefined }))).toBe(false)
-    expect(supportsAutomaticUpstreamModelSync(account(1))).toBe(false)
-    expect(supportsAutomaticUpstreamModelSync(account(1, { extra: { model_whitelist_auto_sync: { enabled: true } } }))).toBe(true)
+    expect(supportsAutomaticUpstreamModelSync(account(1, { extra: {} }))).toBe(false)
+    expect(supportsAutomaticUpstreamModelSync(account(1))).toBe(true)
     for (const patch of [
       { extra: { model_whitelist_auto_sync: { enabled: false } } },
       { status: 'inactive' }, { schedulable: false }, { parent_account_id: 9 },
