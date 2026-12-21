@@ -2,7 +2,9 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"net/url"
 	"strings"
 
@@ -24,8 +26,15 @@ func (s *openaiOAuthService) SIWCToken(ctx context.Context, form url.Values, pro
 	form.Set("resource", openai.SIWCResource)
 	var token openai.TokenResponse
 	resp, err := client.R().SetContext(ctx).SetFormDataFromValues(form).SetSuccessResult(&token).Post(openai.SIWCTokenURL)
-	if err != nil || resp == nil || !resp.IsSuccessState() {
-		return nil, nil, errors.New("SIWC token exchange or refresh failed; credentials retained")
+	if err != nil || resp == nil {
+		return nil, nil, &openai.SIWCTokenError{Message: "SIWC token exchange or refresh failed; credentials retained"}
+	}
+	if !resp.IsSuccessState() {
+		return nil, nil, &openai.SIWCTokenError{
+			StatusCode: resp.StatusCode,
+			Permanent:  siwcTokenEndpointRejectedGrant(resp.StatusCode, resp.Bytes()),
+			Message:    "SIWC token exchange or refresh failed; credentials retained",
+		}
 	}
 	if token.TokenType != "" && !strings.EqualFold(token.TokenType, "Bearer") {
 		return nil, nil, errors.New("SIWC token type is unsupported")
@@ -43,6 +52,18 @@ func (s *openaiOAuthService) SIWCToken(ctx context.Context, form url.Values, pro
 		return nil, nil, errors.New("SIWC identity token is missing")
 	}
 	return &token, identity, nil
+}
+
+// A structured OAuth rejection is the only token-endpoint failure that proves
+// the SIWC grant is dead. Proxy HTML, 429, and 5xx stay retryable.
+func siwcTokenEndpointRejectedGrant(status int, body []byte) bool {
+	if status != http.StatusBadRequest && status != http.StatusUnauthorized && status != http.StatusForbidden {
+		return false
+	}
+	var rejection struct {
+		Error string `json:"error"`
+	}
+	return json.Unmarshal(body, &rejection) == nil && strings.TrimSpace(rejection.Error) != ""
 }
 
 // Authorization must explicitly grant plan usage. Refresh may omit scope to

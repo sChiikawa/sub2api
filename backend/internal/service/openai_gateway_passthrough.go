@@ -389,6 +389,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 	}
 
 	agentTaskRecoveryTried := false
+	siwcAuthRetried := false
 	compactModelFallbackRetried := false
 	rejectedFieldRetryState := openAIResponsesRejectedFieldRetryStateForRequest(c, body)
 	var resp *http.Response
@@ -416,6 +417,9 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 		account = latest
 		token, _, err := s.GetAccessToken(ctx, account)
 		if err != nil {
+			if account.IsSIWCEnabled() && account.AuthConnectionID == "" && isPermanentSIWCCredentialError(err) {
+				return nil, s.newOpenAIHTTPAccountFailoverError(account, http.StatusUnauthorized, nil, nil, "SIWC authorization is invalid", true, false)
+			}
 			return nil, err
 		}
 		proxyURL := ""
@@ -502,6 +506,21 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 				continue
 			}
 
+			if account.IsSIWCEnabled() && account.AuthConnectionID == "" && resp.StatusCode == http.StatusUnauthorized {
+				if !siwcAuthRetried {
+					retry, permanent := s.recoverSIWCUnauthorized(ctx, account, token)
+					if retry {
+						siwcAuthRetried = true
+						continue
+					}
+					if permanent {
+						return nil, s.newOpenAIHTTPAccountFailoverError(account, resp.StatusCode, resp.Header, probeBody, upstreamMsg, true, false)
+					}
+				} else {
+					s.stopSIWCAuthScheduling(ctx, account)
+					return nil, s.newOpenAIHTTPAccountFailoverError(account, resp.StatusCode, resp.Header, probeBody, upstreamMsg, true, false)
+				}
+			}
 			// 透传模式默认保持原样代理；容量错误以及 API-key 上游的瞬时
 			// 5xx 应先触发多账号 failover，且此时尚未写入下游响应。
 			// probeBody 已在上方任务探测时读取过一次，直接复用避免重复读取。
@@ -2145,6 +2164,9 @@ func (s *OpenAIGatewayService) handleOpenAIStreamTerminalAccountSideEffectsWithC
 		s.stopSIWCEligibilityScheduling(ctx, account)
 	}
 	statusCode := openAIStreamFailureStatus(payload, message)
+	if account != nil && account.IsSIWCEnabled() && statusCode == http.StatusUnauthorized {
+		s.recoverSIWCStreamUnauthorized(ctx, account)
+	}
 	if account != nil && account.IsGrok() {
 		if isGrokContentPolicyRejection(http.StatusForbidden, payload) {
 			return http.StatusForbidden, false

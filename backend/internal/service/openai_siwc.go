@@ -347,7 +347,10 @@ func (s *OpenAIOAuthReauthService) SIWCAccessToken(ctx context.Context, account 
 	refreshCtx, cancel := context.WithTimeout(ctx, 50*time.Second)
 	defer cancel()
 	previous, grant, err := s.readSIWCGrant(refreshCtx, account.ID)
-	if err != nil || grant == nil {
+	if err != nil {
+		return "", err
+	}
+	if grant == nil {
 		return "", errors.New("SIWC authorization is unavailable")
 	}
 	fresh, err := s.accountFor(refreshCtx, account.ID)
@@ -467,4 +470,41 @@ func (s *OpenAIOAuthReauthService) rejectSIWCAccessToken(ctx context.Context, ac
 		return
 	}
 	_, _ = repo.SaveSIWCCredentials(markCtx, account.ID, fresh.Credentials, previous, ciphertext, false, nil)
+}
+
+func (s *OpenAIOAuthReauthService) expireSIWCAccessToken(ctx context.Context, account *Account, cache OpenAITokenCache) {
+	if s == nil || account == nil {
+		return
+	}
+	_, grant, err := s.readSIWCGrant(ctx, account.ID)
+	if err != nil || grant == nil {
+		return
+	}
+	s.rejectSIWCAccessToken(ctx, account, grant.AccessToken, cache)
+}
+
+func isPermanentSIWCCredentialError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var tokenErr *openai.SIWCTokenError
+	if errors.As(err, &tokenErr) {
+		return tokenErr.Permanent
+	}
+	if infraerrors.Reason(err) == "OPENAI_SIWC_AUTH_REQUIRED" {
+		return true
+	}
+	switch err.Error() {
+	case "SIWC authorization is unavailable",
+		"SIWC plan usage authorization is missing",
+		"SIWC workspace no longer matches the account",
+		"SIWC email no longer matches the account",
+		"SIWC refresh subscriber mismatch",
+		"SIWC grant does not permit ChatGPT plan usage",
+		"SIWC token type is unsupported",
+		"SIWC identity token is missing",
+		"SIWC identity validation failed":
+		return true
+	}
+	return false
 }

@@ -224,6 +224,14 @@ func TestSIWCSelectionDisablesOtherProtocolCapabilities(t *testing.T) {
 	require.True(t, account.UsesOpenAICodexProtocol())
 }
 
+func TestSIWCPermanentCredentialError(t *testing.T) {
+	require.True(t, isPermanentSIWCCredentialError(&openai.SIWCTokenError{StatusCode: 400, Permanent: true, Message: "SIWC token exchange or refresh failed; credentials retained"}))
+	require.False(t, isPermanentSIWCCredentialError(&openai.SIWCTokenError{StatusCode: 503, Message: "SIWC token exchange or refresh failed; credentials retained"}))
+	require.True(t, isPermanentSIWCCredentialError(errors.New("SIWC authorization is unavailable")))
+	require.False(t, isPermanentSIWCCredentialError(errors.New("SIWC refresh is busy; retry later")))
+	require.False(t, isPermanentSIWCCredentialError(errors.New("OpenAI signing keys unavailable")))
+}
+
 func TestSIWCRefreshAnd401MarkerLeaveCodexGrantUnchanged(t *testing.T) {
 	svc, reader, repo, _, oldClient, _ := newReauthTestService("acct-1")
 	defer svc.oauth.Stop()

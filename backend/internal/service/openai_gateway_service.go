@@ -1504,6 +1504,9 @@ func (s *OpenAIGatewayService) GetAccessToken(ctx context.Context, account *Acco
 			cache = s.openAITokenProvider.tokenCache
 		}
 		token, err := s.excelOAuthReauth.SIWCAccessToken(ctx, account, cache)
+		if err != nil && isPermanentSIWCCredentialError(err) {
+			s.stopSIWCAuthScheduling(ctx, account)
+		}
 		return token, "siwc", err
 	}
 	switch account.Type {

@@ -198,27 +198,76 @@ func siwcUserNotEligible(body []byte) bool {
 }
 
 func (s *OpenAIGatewayService) stopSIWCEligibilityScheduling(ctx context.Context, account *Account) {
-	if s == nil || s.rateLimitService == nil || !account.IsSIWCEnabled() {
+	s.stopSIWCScheduling(ctx, account, "siwc_not_eligible")
+}
+
+func (s *OpenAIGatewayService) stopSIWCAuthScheduling(ctx context.Context, account *Account) {
+	s.stopSIWCScheduling(ctx, account, "siwc_token_invalid")
+}
+
+func (s *OpenAIGatewayService) stopSIWCScheduling(ctx context.Context, account *Account, reason string) {
+	if s == nil || s.rateLimitService == nil || account == nil || !account.IsSIWCEnabled() {
 		return
 	}
 	stateCtx, cancel := openAIAccountStateContext(ctx)
 	defer cancel()
-	s.rateLimitService.disableSIWCScheduling(stateCtx, account)
+	s.rateLimitService.disableSIWCScheduling(stateCtx, account, reason)
+}
+
+// recoverSIWCUnauthorized refreshes a rejected SIWC access token once. A new
+// token is retried on the same account. A grant the authorization server has
+// rejected stops scheduling. Codex credentials stay in place.
+func (s *OpenAIGatewayService) recoverSIWCUnauthorized(ctx context.Context, account *Account, usedToken string) (retry bool, permanent bool) {
+	if s == nil || s.excelOAuthReauth == nil || account == nil || !account.IsSIWCEnabled() || account.AuthConnectionID != "" {
+		return false, false
+	}
+	var cache OpenAITokenCache
+	if s.openAITokenProvider != nil {
+		cache = s.openAITokenProvider.tokenCache
+	}
+	token, err := s.excelOAuthReauth.SIWCAccessToken(ctx, account, cache)
+	if err != nil {
+		if isPermanentSIWCCredentialError(err) {
+			s.stopSIWCAuthScheduling(ctx, account)
+			return false, true
+		}
+		return false, false
+	}
+	if token != "" && token != usedToken {
+		return true, false
+	}
+	s.stopSIWCAuthScheduling(ctx, account)
+	return false, true
+}
+
+func (s *OpenAIGatewayService) recoverSIWCStreamUnauthorized(ctx context.Context, account *Account) {
+	if s == nil || s.excelOAuthReauth == nil || account == nil || !account.IsSIWCEnabled() || account.AuthConnectionID != "" {
+		return
+	}
+	var cache OpenAITokenCache
+	if s.openAITokenProvider != nil {
+		cache = s.openAITokenProvider.tokenCache
+	}
+	s.excelOAuthReauth.expireSIWCAccessToken(ctx, account, cache)
+	s.recoverSIWCUnauthorized(ctx, account, "")
 }
 
 // disableSIWCScheduling turns the account's scheduling switch off. The
 // restriction has no reset time, so a cooldown would schedule the account
 // again while ChatGPT plan usage is still unavailable. An administrator
 // re-enables scheduling. Codex credentials are left in place.
-func (s *RateLimitService) disableSIWCScheduling(ctx context.Context, account *Account) {
+func (s *RateLimitService) disableSIWCScheduling(ctx context.Context, account *Account, reason string) {
 	if s == nil || s.accountRepo == nil || account == nil || account.ID <= 0 {
 		return
 	}
+	if strings.TrimSpace(reason) == "" {
+		reason = "siwc_not_eligible"
+	}
 	if err := s.accountRepo.SetSchedulable(ctx, account.ID, false); err != nil {
-		slog.Warn("siwc_eligibility_disable_scheduling_failed", "account_id", account.ID, "error", err)
+		slog.Warn("siwc_disable_scheduling_failed", "account_id", account.ID, "reason", reason, "error", err)
 		return
 	}
 	account.Schedulable = false
-	s.notifyAccountSchedulingBlocked(account, time.Time{}, "siwc_not_eligible")
-	slog.Info("siwc_eligibility_scheduling_disabled", "account_id", account.ID)
+	s.notifyAccountSchedulingBlocked(account, time.Time{}, reason)
+	slog.Info("siwc_scheduling_disabled", "account_id", account.ID, "reason", reason)
 }

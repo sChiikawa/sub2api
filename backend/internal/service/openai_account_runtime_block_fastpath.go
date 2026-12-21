@@ -190,7 +190,7 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 		if s != nil && s.rateLimitService != nil {
 			stateCtx, cancel := openAIAccountStateContext(ctx)
 			defer cancel()
-			s.rateLimitService.disableSIWCScheduling(stateCtx, account)
+			s.rateLimitService.disableSIWCScheduling(stateCtx, account, "siwc_not_eligible")
 		}
 		return false
 	}

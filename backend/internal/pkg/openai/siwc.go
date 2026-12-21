@@ -93,3 +93,18 @@ func HasSIWCPermission(scope string) bool {
 	}
 	return false
 }
+
+// SIWCTokenError is a token-endpoint failure. Permanent means the authorization
+// server rejected the grant; the response body is never copied into the error.
+type SIWCTokenError struct {
+	StatusCode int
+	Permanent  bool
+	Message    string
+}
+
+func (e *SIWCTokenError) Error() string {
+	if e == nil || e.Message == "" {
+		return "SIWC token exchange or refresh failed; credentials retained"
+	}
+	return e.Message
+}
